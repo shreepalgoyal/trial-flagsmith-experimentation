@@ -10,30 +10,33 @@ human, and refuse to ship a winner the data cannot support.
 
 | The experiment in this repo, run end to end | |
 | - | - |
-| Identities | **24,000**, split 12,049 / 11,951 (a clean 50/50) |
-| Control → variant | 4.47% → 5.11% checkout starts |
-| Lift | **+14.5%**, 95% credible interval **+1.6% … +27.4%** |
-| Chance to win | **98.6%** at decision time; 99% on the dashboard |
+| Identities | **24,001**, split 12,001 / 12,000 (a clean 50/50) |
+| Control → variant | 4.36% → 5.23% checkout starts |
+| Lift | **+20.1%**, 95% credible interval **+6.5% … +33.7%** |
+| Chance to win | **99.8%** at decision time — the dashboard rounds it to 100% |
 | Guardrail | clear — no rise in visitors abandoning the default |
 | Verdict | shipped; every identity now resolves `annual` |
 
-The tool refused to promote this experiment **three times at 90.2%** before the
-extra traffic made it conclusive. Those refusals are in
-[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl) — the
-full decision trail from the run, one JSON object per line, with the actor and
-the reason on each:
+These are the numbers `make up` reproduces: the same protocol, the same two
+seeds, the same 24,000 identities.
 
-```json
-{"ts":"2026-11-27T10:25:43Z","actor":"agent","action":"readout","decision":"refused",
- "reason":"chance to win 90.2% is below the 95% threshold"}
+The tool also refuses, live, when the evidence is not there. The same protocol
+run in a second environment with a guardrail regression stops at **97.5% chance
+to win**:
+
+```
+$ trial promote --check
+  not promotable  pricing-billing-default
+    · guardrail billing_switched_away rose 3.10% vs 0.00% on control
+    win 97.5%  lift +31.2%
+$ echo $?
+1
 ```
 
-They are the point of the project: an agent that can say no.
-
-> A fresh `make up` reseeds the same 24,000 identities and lands on the same
-> conclusion (last run: **+20.1%, 99.8%, CI +6.5% … +33.7%**). The digits differ
-> from the table above because Flagsmith's bucket key includes identifiers that
-> change between installs; the split, the significance and the decision do not.
+An earlier run of this protocol was refused three times at 90.2% before more
+traffic arrived; that trail is committed at
+[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl). An agent
+that can say no is the point of the project.
 
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
@@ -129,7 +132,7 @@ ship it.
 ```
 $ trial readout
   trial · readout  pricing-billing-default  ◼ completed
-  enrolled  24,000   control 12,000   annual_first 12,000
+  enrolled  24,001   control 12,001   annual_first 12,000
 
   role   metric                 control  variant    lift       95% CI     win
   ─────  ─────────────────────  ───────  ───────  ──────  ───────────  ──────
@@ -475,8 +478,12 @@ demo-app/                          the pricing page under test
 docs/
   adapting.md                      move Trial onto your own app in five steps
   ci.md                            the GitHub Action and pipeline gating
+  silent-failures.md               the five documented failures, each caught
+  video-script.md                  the three-minute walkthrough, beat by beat
+  flow.svg                         the lifecycle diagram above
   evidence/audit-sample.jsonl      the decision trail from the run in this README
   screenshots/                     the recorded results
+examples/silent-failures/          five fixtures, one per documented failure
 action.yml                         composite action: plan on PR, check on release
 skills/                            the Agent Skills package
 .github/workflows/checks.yml       tests, skill lint, instrumentation lint
