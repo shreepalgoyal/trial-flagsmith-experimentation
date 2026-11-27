@@ -456,7 +456,7 @@ Judges score against these bullets, so here is each one answered.
 
 | Bullet | Where |
 | - | - |
-| One experiment done well beats many features | Exactly one protocol drives everything; no second experiment |
+| One experiment done well beats many features | One protocol, one hypothesis, one flag. It also runs in a second environment purely to demonstrate the refusal — same file, not a second experiment design |
 | A clear hypothesis to test | `experiments/pricing-billing-default.yaml`, written before any data |
 | Versions behind a flag | `pricing_billing_default`: control `monthly`, variant `annual_first` (keyed) |
 | A metric from real events | `checkout_started`, occurrence, from `trackEvent` — 24,001 exposures, 12,001 / 12,000 |
