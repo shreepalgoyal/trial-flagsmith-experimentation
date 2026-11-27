@@ -44,7 +44,7 @@ It is used in all four tracks:
 
 | Track | What Trial contributes |
 | - | - |
-| **01 · Test Something Real** | A live experiment on a deployed pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
+| **01 · Test Something Real** | A real experiment on a working pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
 | **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at two explicit approval gates and refusing to promote below 95% confidence |
 | **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a **GitHub Action** that lints protocols on every PR and gates releases on the decision |
 | **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
@@ -220,7 +220,7 @@ every identity resolves `annual` at `SPLIT; weight=100.0`.
 Both modes are supported:
 
 ```bash
-# Real visitors: share the deployed URL and let people use the page
+# Real visitors: run the app, share its URL, and let people use the page
 trial simulate --mode=live
 
 # Synthetic: drive real identities through the real SDK against the real instance
