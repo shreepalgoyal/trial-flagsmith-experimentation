@@ -53,19 +53,39 @@ dashboard.
 
 ## Beat 3 — the refusal (1:10–1:35) · Track 02
 
+The strongest 25 seconds in the video. Three ways to show it, strongest first.
+
+**Option A — the audit trail (fastest, always available).** The refusals already
+happened during the real run:
+
 ```bash
-trial readout
-trial promote --check
+grep '"decision":"refused"' audit.jsonl | cut -c1-140
 ```
 
-The gate refuses while the evidence is thin. This is the beat worth recording
-carefully: **an agent saying no**.
+Three lines, each a refusal at 90.2% before the traffic was conclusive.
 
-**Say:** *"It won't ship below 95% confidence, and it won't ship past a
-guardrail. `--check` is the same gate for CI — it writes nothing and answers
-with an exit code."*
+**Option B — a live refusal.** The Development environment currently has a
+guardrail regression, so the gate closes for a real reason:
 
-Show `audit.jsonl` with the refusal line.
+```bash
+export TRIAL_ENVIRONMENT_KEY=$FLAGSMITH_DEVELOPMENT_ENVIRONMENT_KEY TRIAL_ENV=Development
+trial promote --check
+#   not promotable  pricing-billing-default
+#     · guardrail billing_switched_away rose 2.01% vs 0.00% on control
+#     win 99.0%  lift +30.2%
+echo "exit=$?"     # 1
+unset TRIAL_ENVIRONMENT_KEY TRIAL_ENV
+```
+
+Note what that line says: **99% chance to win and it still refuses**, because
+the guardrail moved. That is the argument for the whole project in one output.
+
+**Option C — the approval prompt.** `trial apply` with no `--yes` stops at
+`Apply these changes? [y/N]`. Outside a terminal it throws rather than assume.
+
+**Say:** *"It won't ship below 95% confidence, it won't ship past a guardrail,
+and `--check` is the same gate for CI — it writes nothing and answers with an
+exit code."*
 
 ## Beat 4 — the ship and the receipts (1:35–2:20) · Tracks 01, 04
 

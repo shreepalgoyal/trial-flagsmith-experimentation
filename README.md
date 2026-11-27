@@ -18,8 +18,17 @@ human, and refuse to ship a winner the data cannot support.
 | Verdict | shipped; every identity now resolves `annual` |
 
 The tool refused to promote this experiment **three times at 90.2%** before the
-extra traffic made it conclusive. Those refusals are in `audit.jsonl`; they are
-the point of the project.
+extra traffic made it conclusive. Those refusals are in
+[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl) — the
+full decision trail from the run, one JSON object per line, with the actor and
+the reason on each:
+
+```json
+{"ts":"2026-11-27T10:25:43Z","actor":"agent","action":"readout","decision":"refused",
+ "reason":"chance to win 90.2% is below the 95% threshold"}
+```
+
+They are the point of the project: an agent that can say no.
 
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
@@ -70,6 +79,27 @@ $ trial plan experiments/pricing-billing-default.yaml
   2 errors · 1 warning
   plan blocked — fix the errors above
 ```
+
+That check takes **80ms**. The failure it prevents surfaces in days.
+
+### Why not just use the dashboard?
+
+You should — Trial does not replace it. It calls the same API and the dashboard
+is where you watch exposures arrive.
+
+The differences are the four things a dashboard cannot do:
+
+| | Dashboard | Trial |
+| - | - | - |
+| Prove the flag and events exist in the code | you click and hope | scans the source in 80ms |
+| Review the experiment before it runs | a form, gone once saved | a file in a pull request |
+| Keep an agent from changing production alone | not its job | two gates, plus a read-only `--check` for CI |
+| Refuse a winner | it suggests, you decide | it refuses, and writes down why |
+
+It is not infrastructure-as-code for flags either. The Terraform-style tools
+manage flag *state*. Trial manages an experiment's *statistical validity*: is
+this recording anything, is the split healthy, is the effect real, and may we
+ship it.
 
 ---
 
@@ -390,6 +420,7 @@ demo-app/                          the pricing page under test
 docs/
   adapting.md                      move Trial onto your own app in five steps
   ci.md                            the GitHub Action and pipeline gating
+  evidence/audit-sample.jsonl      the decision trail from the run in this README
   screenshots/                     the recorded results
 action.yml                         composite action: plan on PR, check on release
 skills/                            the Agent Skills package
