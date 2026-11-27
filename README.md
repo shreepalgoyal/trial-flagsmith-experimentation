@@ -73,6 +73,24 @@ results page is empty and the traffic is already spent.
 Trial makes each of them a build-time error, and then makes the rest of the
 lifecycle — plan, enrol, read, ship — reproducible and gated.
 
+![The Trial lifecycle: protocol, plan, apply, enroll, readout, gate, ship or refuse](docs/flow.svg)
+
+**Each of the five has a fixture in this repo, and each is caught:**
+
+```bash
+$ ./scripts/prove-silent-failures.sh
+  ✓  01-unkeyed-variant         protocol unkeyed-variant: variant without a key
+  ✓  02-event-name-mismatch     protocol event-name-mismatch: no code emits checkout_started
+  ✓  03-no-identity             no identity before exposure
+  ✓  04-cloud-events-url        self-hosted API but no events URL
+  ✓  05-no-flush                script never flushes buffered events
+
+  all five caught, none of them at runtime
+```
+
+That is a test, not a claim: [`docs/silent-failures.md`](docs/silent-failures.md)
+shows the output for each, and the script goes red if a rule regresses.
+
 ```
 $ trial plan experiments/pricing-billing-default.yaml
 

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="640" viewBox="0 0 820 640" role="img" aria-label="Trial lifecycle: protocol, plan, apply, enroll, readout, decision gate, ship or hold">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b8aea4"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f7d32"/>
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b3261e"/>
+    </marker>
+  </defs>
+
+  <rect width="820" height="640" fill="#fdfbf8"/>
+
+  <!-- rail -->
+  <line x1="70" y1="70" x2="70" y2="556" stroke="#e2d9cf" stroke-width="2"/>
+
+  <!-- 1. protocol -->
+  <circle cx="70" cy="80" r="9" fill="#c2410c"/>
+  <text x="104" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">experiments/&lt;name&gt;.yaml</text>
+  <text x="104" y="97" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">hypothesis · flag + keyed variants · metrics · guardrail · threshold</text>
+
+  <!-- 2. plan -->
+  <circle cx="70" cy="160" r="9" fill="#c2410c"/>
+  <text x="104" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">trial plan</text>
+  <text x="104" y="177" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">validate · scan the source · diff against live</text>
+  <rect x="452" y="144" width="248" height="24" rx="12" fill="#fdeee7"/>
+  <text x="466" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#b3400b">80ms · catches 5 silent failures</text>
+
+  <!-- 3. apply -->
+  <circle cx="70" cy="246" r="9" fill="#c2410c"/>
+  <text x="104" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">trial apply</text>
+  <text x="104" y="263" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">flag · variant · metrics · experiment</text>
+  <rect x="470" y="230" width="96" height="24" rx="12" fill="#14100e"/>
+  <text x="486" y="246" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#fdfbf8">human gate</text>
+
+  <!-- 4. enroll -->
+  <circle cx="70" cy="332" r="9" fill="#c2410c"/>
+  <text x="104" y="328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">trial enroll</text>
+  <text x="104" y="349" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">traffic starts · the flag locks</text>
+  <rect x="470" y="316" width="96" height="24" rx="12" fill="#14100e"/>
+  <text x="486" y="332" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#fdfbf8">human gate</text>
+
+  <!-- 5. readout -->
+  <circle cx="70" cy="418" r="9" fill="#c2410c"/>
+  <text x="104" y="414" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">trial readout</text>
+  <text x="104" y="435" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">lift · 95% credible interval · chance to win · SRM</text>
+  <rect x="470" y="402" width="132" height="24" rx="12" fill="#f2ece5"/>
+  <text x="482" y="418" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#5c544d">flagsmith engine</text>
+
+  <!-- 6. gate -->
+  <circle cx="70" cy="504" r="9" fill="#14100e"/>
+  <text x="104" y="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#14100e">the gate</text>
+  <text x="104" y="521" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#6b625b">win ≥ 95% AND guardrails clear AND enough exposures</text>
+
+  <!-- arrows on the rail -->
+  <g stroke="#b8aea4" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="70" y1="92" x2="70" y2="146"/>
+    <line x1="70" y1="172" x2="70" y2="232"/>
+    <line x1="70" y1="258" x2="70" y2="318"/>
+    <line x1="70" y1="344" x2="70" y2="404"/>
+    <line x1="70" y1="430" x2="70" y2="490"/>
+  </g>
+
+  <!-- outcomes -->
+  <line x1="70" y1="516" x2="70" y2="540" stroke="#b8aea4" stroke-width="2"/>
+  <line x1="70" y1="540" x2="150" y2="540" stroke="#b8aea4" stroke-width="2"/>
+  <line x1="70" y1="540" x2="480" y2="540" stroke="#b8aea4" stroke-width="2"/>
+  <line x1="70" y1="540" x2="70" y2="562" stroke="#b8aea4" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="150" y1="540" x2="150" y2="562" stroke="#2f7d32" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="480" y1="540" x2="480" y2="562" stroke="#b3261e" stroke-width="2" marker-end="url(#arrowRed)"/>
+
+  <rect x="40" y="566" width="220" height="46" rx="10" fill="#eef7ea" stroke="#c9e3bf"/>
+  <text x="56" y="588" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="650" fill="#2f7d32">SHIP</text>
+  <text x="56" y="604" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#3f6b3a">complete · rollout_decision: variant</text>
+
+  <rect x="330" y="566" width="330" height="46" rx="10" fill="#fdeceb" stroke="#f2c9c5"/>
+  <text x="346" y="586" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="650" fill="#b3261e">REFUSE</text>
+  <text x="346" y="602" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8c3b34">writes nothing · keeps running</text>
+
+  <text x="40" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#9a9088">a refusal is a result: gather more traffic and read again — the gate does not move</text>
+
+  <text x="40" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="650" fill="#14100e">Trial lifecycle</text>
+  <text x="40" y="52" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8b837c">one file · three human gates · one refusal that cannot be argued with</text>
+</svg>

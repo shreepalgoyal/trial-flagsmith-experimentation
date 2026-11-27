@@ -1,0 +1,27 @@
+apiVersion: trial/v1
+name: no-identity
+hypothesis: >
+  A fixture for one of the five ways Flagsmith documents that an experiment
+  records nothing without raising an error.
+flag:
+  name: pricing_billing_default
+  control:
+    value: monthly
+  variants:
+    - key: annual_first
+      value: annual
+      allocation: 50
+metric:
+  name: checkout_started
+  event: checkout_started
+  aggregation: occurrence
+  direction: up
+guardrails:
+  - name: billing_switched_away
+    event: billing_switched_away
+    aggregation: occurrence
+    direction: not_increase
+rollout:
+  percentage: 100
+code:
+  paths: [src]

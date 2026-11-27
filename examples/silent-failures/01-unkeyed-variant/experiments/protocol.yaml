@@ -1,0 +1,27 @@
+apiVersion: trial/v1
+name: unkeyed-variant
+hypothesis: >
+  A variation created without a key will look correct in the dashboard and
+  record nothing, because exposures are attributed by the variation's label.
+flag:
+  name: pricing_billing_default
+  control:
+    value: monthly
+  variants:
+    # The bug: no `key`. The API accepts it and the dashboard renders it.
+    - value: annual
+      allocation: 50
+metric:
+  name: checkout_started
+  event: checkout_started
+  aggregation: occurrence
+  direction: up
+guardrails:
+  - name: billing_switched_away
+    event: billing_switched_away
+    aggregation: occurrence
+    direction: not_increase
+rollout:
+  percentage: 100
+code:
+  paths: [src]

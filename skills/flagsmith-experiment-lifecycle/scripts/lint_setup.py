@@ -212,6 +212,18 @@ def _minimal_yaml(text: str):
     return result
 
 
+def strip_comments(text: str) -> str:
+    """Remove comments before analysis.
+
+    A comment that says "the metric is checkout_started" should not make the
+    linter believe the code emits it. URLs are protected: `//` preceded by `:`
+    is part of `http://`, not a comment.
+    """
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"(?<!:)//[^\n]*", "", text)
+    return text
+
+
 def load_protocols(root: Path) -> tuple[list[dict], str]:
     """Return parsed protocols and the parser that produced them."""
     try:
@@ -252,9 +264,11 @@ def main() -> int:
     report.ok("scanned source", f"{len(files)} files")
 
     corpus = "\n".join(f.read_text(errors="ignore") for f in files)
+    # Analyse code, not prose. Comments must not satisfy a check.
+    code = strip_comments(corpus)
 
     # 1. SDK present at all
-    if re.search(r"flagsmith", corpus, re.IGNORECASE):
+    if re.search(r"flagsmith", code, re.IGNORECASE):
         report.ok("flagsmith SDK referenced")
     else:
         report.error(
@@ -263,7 +277,7 @@ def main() -> int:
         )
 
     # 2. events turned on
-    if re.search(r"enableEvents\s*[:=]\s*true|enable_events\s*=\s*True", corpus):
+    if re.search(r"enableEvents\s*[:=]\s*true|enable_events\s*=\s*True", code):
         report.ok("events enabled at init")
     else:
         report.error(
@@ -273,7 +287,7 @@ def main() -> int:
         )
 
     # 3. exposure recording
-    if EXPOSURE_CALLS.search(corpus):
+    if EXPOSURE_CALLS.search(code):
         report.ok("exposure-recording call present")
     else:
         report.error(
@@ -283,7 +297,7 @@ def main() -> int:
         )
 
     # 4. conversion events
-    if EVENT_CALLS.search(corpus):
+    if EVENT_CALLS.search(code):
         report.ok("conversion event call present")
     else:
         report.warn(
@@ -292,25 +306,68 @@ def main() -> int:
         )
 
     # 5. identity before exposure
-    if re.search(r"identify|identifier", corpus):
+    if re.search(r"identify\(|identifier", code):
         report.ok("identity supplied")
     else:
-        report.warn(
-            "no identity",
-            "exposures are joined to conversions per identity; identify the "
-            "visitor before evaluating the experiment flag",
+        report.error(
+            "no identity before exposure",
+            "exposures are joined to conversions per identity; without one the "
+            "exposure is skipped. Call identify(id) or pass identifier=",
         )
 
     # 6. self-hosted events URL
-    if re.search(r"localhost:8000|eventProcessorConfig|eventsApiUrl|events_api_url", corpus):
-        report.ok("events URL configured for self-hosted")
+    has_local_api = bool(re.search(r"localhost:\d+|127\.0\.0\.1", code))
+    explicit_cloud = bool(re.search(r"events\.api\.flagsmith\.com", code))
+    has_events_config = bool(
+        re.search(r"eventProcessorConfig|eventsApiUrl|events_api_url|eventsUri", code)
+    )
+
+    if has_local_api and explicit_cloud:
+        report.error(
+            "events URL points at Flagsmith Cloud",
+            "on a self-hosted instance set eventProcessorConfig.eventsApiUrl to "
+            "your API URL ending in /api/; otherwise every event lands somewhere "
+            "your warehouse cannot see",
+        )
+    elif has_local_api and not has_events_config:
+        # The SDK default is Flagsmith Cloud. Pointing the flags API at a local
+        # instance while leaving events on the default splits the app in two.
+        report.error(
+            "self-hosted API but no events URL",
+            "the SDK sends events to Flagsmith Cloud by default. Set "
+            "eventProcessorConfig.eventsApiUrl to http://localhost:8000/api/",
+        )
+    elif explicit_cloud:
+        report.ok("events URL points at Flagsmith Cloud", "correct for a cloud instance")
+    elif has_events_config:
+        report.ok("events URL configured")
     else:
         report.skip(
             "events URL",
             "not configured in source; SDKs default to Flagsmith Cloud",
         )
 
-    # 7. no hardcoded environment keys
+    # 7. buffered events flushed before a short-lived process exits
+    is_script = bool(
+        re.search(r"^import .*\n(?!.*\bwindow\b)", code, re.M)
+        and not re.search(r"document\.|window\.|React", code)
+    )
+    has_flush = bool(
+        re.search(
+            r"flushEvents|flush_events|\.close\(\)|close\(\)|beforeunload|stop\(",
+            corpus,
+        )
+    )
+    if is_script and not has_flush:
+        report.error(
+            "script never flushes buffered events",
+            "events are batched; a process that exits drops them. Call "
+            "flushEvents() (JS) or close() (Java/Node) before exit",
+        )
+    elif has_flush:
+        report.ok("buffered events flushed")
+
+    # 8. no hardcoded environment keys
     secrets = []
     for path in files:
         for match in HARDCODED_KEY.finditer(path.read_text(errors="ignore")):
@@ -343,7 +400,7 @@ def main() -> int:
         for protocol in protocols:
             name = protocol.get("name", "unnamed")
             flag = (protocol.get("flag") or {}).get("name")
-            if flag and flag in corpus:
+            if flag and flag in code:
                 report.ok(f"protocol {name}: flag read in code", flag)
             elif flag:
                 report.error(
@@ -358,7 +415,7 @@ def main() -> int:
                 event = metric.get("event")
                 if not event:
                     continue
-                if event in corpus:
+                if event in code:
                     report.ok(f"protocol {name}: emits {event}")
                 else:
                     report.error(
