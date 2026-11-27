@@ -307,6 +307,10 @@ The last row is the number that matters: inspecting a live experiment — flag
 inventory, results, and protocol-vs-live drift — costs an agent **283 tokens**
 through the skill instead of **2,908** through full API dumps.
 
+The whole picture for an agent: `SKILL.md` is ~2,160 tokens to load once, then
+an audit costs ~283 more. The reference files stay on disk until a step needs
+them, which is what progressive disclosure buys.
+
 ```bash
 python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py workflow
 python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
