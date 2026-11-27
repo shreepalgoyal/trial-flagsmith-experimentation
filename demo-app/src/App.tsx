@@ -73,6 +73,9 @@ export default function App() {
   const [variant, setVariant] = useState<string>("control");
   const [started, setStarted] = useState<Plan | null>(null);
   const [copy, setCopy] = useState<Copy>(DEFAULT_COPY);
+  const [email, setEmail] = useState("");
+  const [company, setCompany] = useState("");
+  const [signedUp, setSignedUp] = useState(false);
 
   const debug = useMemo(
     () => new URLSearchParams(window.location.search).get("debug") === "1",
@@ -115,11 +118,42 @@ export default function App() {
     (plan: Plan) => {
       const price = billing === "annual" ? plan.annual : plan.monthly;
       const value = (price ?? 0) * (billing === "annual" ? 12 : 1);
+      // The conversion event. It fires on the click because that is the moment
+      // the visitor commits to starting a trial — the form below completes the
+      // funnel but does not change what the experiment measures.
       track("checkout_started", value);
       setStarted(plan);
+      setSignedUp(false);
     },
     [billing],
   );
+
+  const completeSignup = useCallback(
+    (event: React.FormEvent) => {
+      event.preventDefault();
+      if (!started) return;
+      const price = billing === "annual" ? started.annual : started.monthly;
+      track("signup_completed", (price ?? 0) * (billing === "annual" ? 12 : 1));
+      setSignedUp(true);
+    },
+    [started, billing],
+  );
+
+  const closeSignup = useCallback(() => {
+    setStarted(null);
+    setSignedUp(false);
+    setEmail("");
+    setCompany("");
+  }, []);
+
+  useEffect(() => {
+    if (!started) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeSignup();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [started, closeSignup]);
 
   if (billing === null) {
     return (
@@ -138,7 +172,7 @@ export default function App() {
         </div>
         <nav>
           <a href="#pricing">Pricing</a>
-          <a href="#docs">Docs</a>
+          <a href="#how">How it works</a>
           <a className="nav-cta" href="#pricing">
             Start free
           </a>
@@ -212,16 +246,112 @@ export default function App() {
         })}
       </section>
 
+      <section className="how" id="how">
+        <h2>How Ember works</h2>
+        <div className="how-grid">
+          <article>
+            <span className="step">1</span>
+            <h3>Connect a source</h3>
+            <p>
+              Point Ember at your product events. It reads the stream and does
+              not write to your database.
+            </p>
+          </article>
+          <article>
+            <span className="step">2</span>
+            <h3>Ask a question</h3>
+            <p>
+              "Which onboarding step loses the most people?" Ember turns it into
+              a query and runs it overnight.
+            </p>
+          </article>
+          <article>
+            <span className="step">3</span>
+            <h3>Get the answer Monday</h3>
+            <p>
+              One page: the finding, the evidence, and how confident it is. No
+              dashboard to babysit.
+            </p>
+          </article>
+        </div>
+      </section>
+
       {started && (
-        <div className="toast" role="status">
-          <strong>Trial started on {started.name}.</strong>
-          <span>
-            {billing === "annual" ? "Billed yearly." : "Billed monthly."} You can
-            cancel any time.
-          </span>
-          <button type="button" onClick={() => setStarted(null)}>
-            Dismiss
-          </button>
+        <div className="overlay" onClick={closeSignup}>
+          <div
+            className="sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="signup-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="sheet-close"
+              onClick={closeSignup}
+              aria-label="Close"
+            >
+              ×
+            </button>
+
+            {signedUp ? (
+              <div className="sheet-done">
+                <div className="tick" aria-hidden="true">
+                  ✓
+                </div>
+                <h2 id="signup-title">You're in.</h2>
+                <p>
+                  {started.name} ·{" "}
+                  {billing === "annual" ? "billed yearly" : "billed monthly"}.
+                  We sent a confirmation to {email || "your inbox"}.
+                </p>
+                <button type="button" className="cta" onClick={closeSignup}>
+                  Back to pricing
+                </button>
+              </div>
+            ) : (
+              <>
+                <h2 id="signup-title">Start your {started.name} trial</h2>
+                <p className="sheet-sub">
+                  {started.monthly === 0
+                    ? "Free forever. No card needed."
+                    : `${billing === "annual" ? `$${started.annual}` : `$${started.monthly}`}/user per month · ${
+                        billing === "annual" ? "billed yearly" : "billed monthly"
+                      } · 14 days free`}
+                </p>
+
+                <form onSubmit={completeSignup}>
+                  <label>
+                    Work email
+                    <input
+                      type="email"
+                      required
+                      autoFocus
+                      placeholder="you@company.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Company
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ember Labs"
+                      value={company}
+                      onChange={(e) => setCompany(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" className="cta">
+                    Create account
+                  </button>
+                  <p className="sheet-fine">
+                    No card required. Cancel any time.
+                  </p>
+                </form>
+              </>
+            )}
+          </div>
         </div>
       )}
 

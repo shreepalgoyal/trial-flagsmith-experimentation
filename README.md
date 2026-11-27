@@ -108,6 +108,12 @@ default.
 | Secondary | `revenue` — sum of the annualised plan value |
 | Guardrail | `billing_switched_away` — occurrence, should not increase |
 
+The page is a small product, not a mockup: pricing table, a signup sheet with
+work email and company, and a confirmation. The experiment measures the moment
+the visitor commits to a trial; `signup_completed` fires when the form is
+submitted, which is the rest of the funnel and the event a real team would
+watch next.
+
 The guardrail is the point. A default that lifts checkouts by pushing people
 into a billing period they then abandon is not a win, and the readout refuses
 to call it one.
@@ -123,6 +129,7 @@ what a flags platform is for.
 
 ![Control: monthly default](docs/screenshots/04-app-control-monthly.jpeg)
 ![Treatment: annual-first default](docs/screenshots/05-app-annual-first.jpeg)
+![The signup step the conversion leads into](docs/screenshots/06-app-signup.jpeg)
 
 ### Result
 

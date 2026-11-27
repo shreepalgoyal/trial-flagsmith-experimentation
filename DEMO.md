@@ -34,6 +34,9 @@ isn't a win, so there's a guardrail too. The whole experiment is one file."*
 Show `?debug=1` so the resolved variant is visible in the corner, then reload to
 show it stays the same — deterministic bucketing, no flicker.
 
+Click "Start free trial" and fill the signup sheet so the conversion is visible
+on screen, then close it. That is the event the experiment counts.
+
 ## Beat 2 — the plan and the gate (0:35–1:10) · Track 02
 
 ```bash

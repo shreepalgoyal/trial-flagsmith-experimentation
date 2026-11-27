@@ -316,6 +316,172 @@ body {
   cursor: pointer;
 }
 
+/* How it works */
+.how {
+  margin-top: 72px;
+  padding-top: 40px;
+  border-top: 1px solid var(--line);
+}
+
+.how h2 {
+  margin: 0 0 26px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.how-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px;
+}
+
+.how-grid h3 {
+  margin: 12px 0 6px;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.how-grid p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ember-soft);
+  color: var(--ember);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+/* Signup sheet */
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(20 16 14 / 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 50;
+}
+
+.sheet {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  padding: 30px 28px 26px;
+  background: var(--paper-raised);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -20px rgb(20 16 14 / 0.45);
+}
+
+.sheet h2 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+
+.sheet-sub {
+  margin: 6px 0 22px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.sheet form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sheet label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.sheet input {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.sheet input:focus {
+  outline: 2px solid var(--ember);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.sheet .cta {
+  margin-top: 4px;
+  width: 100%;
+}
+
+.sheet-fine {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+.sheet-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sheet-close:hover {
+  background: #f2ece5;
+  color: var(--ink);
+}
+
+.sheet-done {
+  text-align: center;
+}
+
+.sheet-done p {
+  color: var(--ink-soft);
+  font-size: 14px;
+  margin: 8px 0 20px;
+}
+
+.tick {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #e8f5e3;
+  color: #2f7d32;
+  font-size: 21px;
+}
+
 /* Footer */
 footer {
   display: flex;
