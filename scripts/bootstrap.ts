@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+/**
+ * Bootstrap a local Flagsmith instance for the Trial demo.
+ *
+ * Idempotent: safe to run repeatedly. Creates the admin user (only when the
+ * instance has none), an organisation, a project, two environments, connects
+ * both environments to the Flagsmith database warehouse, and mints an
+ * organisation API key for the CLI.
+ *
+ * Writes:
+ *   .env.local                tooling credentials (gitignored)
+ *   flagsmith.env  CLI credentials, chmod 600 (gitignored)
+ *   trial.config.json         project + environment binding for `trial`
+ */
+import { writeFileSync, existsSync, chmodSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const BASE = (process.env.FLAGSMITH_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+const API = `${BASE}/api/v1`;
+
+const ADMIN_EMAIL = process.env.TRIAL_ADMIN_EMAIL ?? "admin@example.com";
+const ADMIN_PASSWORD = process.env.TRIAL_ADMIN_PASSWORD ?? "TrialDevPassword123!";
+const ORG_NAME = "Trial";
+const PROJECT_NAME = "Ember";
+const ENVIRONMENTS = ["Development", "Production"];
+
+const c = {
+  dim: (s: string) => `\x1b[2m${s}\x1b[0m`,
+  green: (s: string) => `\x1b[32m${s}\x1b[0m`,
+  red: (s: string) => `\x1b[31m${s}\x1b[0m`,
+  bold: (s: string) => `\x1b[1m${s}\x1b[0m`,
+};
+
+type Json = Record<string, any>;
+
+async function api(
+  endpoint: string,
+  options: { method?: string; body?: Json; token?: string } = {},
+): Promise<any> {
+  const res = await fetch(`${API}${endpoint}`, {
+    method: options.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.token ? { Authorization: `Token ${options.token}` } : {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`${options.method ?? "GET"} ${endpoint} → ${res.status}\n${text.slice(0, 800)}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+/** Flagsmith paginates some list endpoints and not others. */
+function asList(payload: any): Json[] {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.results)) return payload.results;
+  return [];
+}
+
+async function step<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  process.stdout.write(`  ${label} `);
+  try {
+    const value = await fn();
+    console.log(c.green("done"));
+    return value;
+  } catch (error) {
+    console.log(c.red("failed"));
+    throw error;
+  }
+}
+
+async function main() {
+  console.log(c.bold("\nTrial · bootstrap\n"));
+
+  const version = await step("check instance", async () => {
+    const res = await fetch(`${BASE}/version/`);
+    if (!res.ok) throw new Error(`instance not reachable at ${BASE}`);
+    return (await res.json()) as Json;
+  });
+  if (!version.experimentation_enabled) {
+    console.log(c.red("\nExperimentation is disabled on this instance."));
+    console.log(c.dim("  Set EXPERIMENTATION_ENABLED=true on the API and restart.\n"));
+    process.exit(1);
+  }
+  console.log(c.dim(`  flagsmith ${version.image_tag} · experimentation on · enterprise=${version.is_enterprise}`));
+
+  let token: string;
+  if (!version.self_hosted_data?.has_users) {
+    token = await step("create admin user", async () => {
+      const user = await api("/auth/users/", {
+        method: "POST",
+        body: {
+          email: ADMIN_EMAIL,
+          password: ADMIN_PASSWORD,
+          re_password: ADMIN_PASSWORD,
+          first_name: "Trial",
+          last_name: "Admin",
+          superuser: true,
+        },
+      });
+      return user.key as string;
+    });
+  } else {
+    token = await step("log in", async () => {
+      const user = await api("/auth/login/", {
+        method: "POST",
+        body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+      });
+      return user.key as string;
+    });
+  }
+
+  const org = await step(`ensure organisation "${ORG_NAME}"`, async () => {
+    const list = asList(await api("/organisations/", { token }));
+    const found = list.find((o: Json) => o.name === ORG_NAME);
+    if (found) return found;
+    return api("/organisations/", { method: "POST", token, body: { name: ORG_NAME } });
+  });
+
+  const project = await step(`ensure project "${PROJECT_NAME}"`, async () => {
+    const list = asList(await api("/projects/", { token }));
+    const found = list.find((p: Json) => p.name === PROJECT_NAME);
+    if (found) return found;
+    return api("/projects/", {
+      method: "POST",
+      token,
+      body: { name: PROJECT_NAME, organisation: org.id },
+    });
+  });
+
+  const environments: Json[] = [];
+  for (const name of ENVIRONMENTS) {
+    const env = await step(`ensure environment "${name}"`, async () => {
+      const list = asList(await api(`/environments/?project=${project.id}`, { token }));
+      const found = list.find((e: Json) => e.name === name);
+      if (found) return found;
+      return api("/environments/", {
+        method: "POST",
+        token,
+        body: { name, project: project.id },
+      });
+    });
+    environments.push(env);
+
+    const warehouse = await step(`  connect warehouse (${name})`, async () => {
+      const existing = await api(`/environments/${env.api_key}/warehouse-connections/`, { token });
+      const connection = Array.isArray(existing) ? existing[0] : existing;
+      if (connection?.status === "connected") return connection;
+      return api(`/environments/${env.api_key}/warehouse-connections/`, {
+        method: "POST",
+        token,
+        body: {
+          warehouse_type: "postgres",
+          config: { source: "flagsmith_database" },
+        },
+      });
+    });
+    if (warehouse?.status !== "connected") {
+      throw new Error(`warehouse for ${name} is ${warehouse?.status ?? "unknown"}`);
+    }
+    env.warehouse = warehouse;
+  }
+
+  const envFile = path.join(ROOT, "flagsmith.env");
+  const existingCliKey = existsSync(envFile)
+    ? readFileSync(envFile, "utf8").match(/FLAGSMITH_API_KEY_localhost_8000="?([^"\n]+)"?/)?.[1]
+    : undefined;
+
+  const cliKey =
+    existingCliKey ??
+    (await step("mint organisation API key", async () => {
+      const key = await api(`/organisations/${org.id}/master-api-keys/`, {
+        method: "POST",
+        token,
+        body: { name: "Trial CLI", is_admin: true },
+      });
+      return key.key as string;
+    }));
+
+  const production = environments.find((e) => e.name === "Production")!;
+  const development = environments.find((e) => e.name === "Development")!;
+
+  await step("write credential files", async () => {
+    writeFileSync(
+      envFile,
+      `# Generated by scripts/bootstrap.ts — do not commit\nexport FLAGSMITH_API_URL=${BASE}\nexport FLAGSMITH_API_KEY_localhost_8000="${cliKey}"\n`,
+    );
+    chmodSync(envFile, 0o600);
+
+    writeFileSync(
+      path.join(ROOT, ".env.local"),
+      [
+        "# Generated by scripts/bootstrap.ts — do not commit",
+        `FLAGSMITH_API_URL=${BASE}`,
+        `FLAGSMITH_API_KEY=${cliKey}`,
+        `FLAGSMITH_ORG_ID=${org.id}`,
+        `FLAGSMITH_PROJECT_ID=${project.id}`,
+        `FLAGSMITH_ENVIRONMENT_KEY=${production.api_key}`,
+        `FLAGSMITH_DEVELOPMENT_ENVIRONMENT_KEY=${development.api_key}`,
+        `FLAGSMITH_DEMO_EMAIL=${ADMIN_EMAIL}`,
+        `FLAGSMITH_DEMO_PASSWORD=${ADMIN_PASSWORD}`,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  await step("write trial.config.json", async () => {
+    writeFileSync(
+      path.join(ROOT, "trial.config.json"),
+      `${JSON.stringify(
+        {
+          apiUrl: BASE,
+          organisationId: org.id,
+          projectId: project.id,
+          environment: "Production",
+          environmentKey: production.api_key,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  });
+
+  // Bind the official Flagsmith CLI so `flagsmith flag list` works with no setup.
+  await step("bind the flagsmith CLI", async () => {
+    writeFileSync(
+      path.join(ROOT, "flagsmith.json"),
+      `${JSON.stringify({ project: Number(project.id), environment: production.api_key }, null, 2)}\n`,
+    );
+  });
+
+  // Point the demo app at this instance.
+  await step("write demo-app/.env.local", async () => {
+    writeFileSync(
+      path.join(ROOT, "demo-app", ".env.local"),
+      [
+        `VITE_FLAGSMITH_ENVIRONMENT_ID=${production.api_key}`,
+        `VITE_FLAGSMITH_API_URL=${BASE}/api/v1/`,
+        `VITE_FLAGSMITH_EVENTS_URL=${BASE}/api/`,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  console.log(c.bold("\nReady.\n"));
+  console.log(`  dashboard   ${BASE}`);
+  console.log(`  login       ${ADMIN_EMAIL} / ${ADMIN_PASSWORD}`);
+  console.log(`  project     ${PROJECT_NAME} (${project.id})`);
+  console.log(`  env key     ${production.api_key} ${c.dim("(Production, client-side)")}`);
+  console.log(`  CLI key     ${cliKey.slice(0, 12)}…  ${c.dim("in flagsmith.env")}`);
+  console.log(c.dim("\n  next: node tooling/src/cli.ts apply --yes   (creates the demo flag, metrics and experiment)\n"));
+}
+
+main().catch((error) => {
+  console.error(`\n${c.red("bootstrap failed")}\n${error.message}\n`);
+  process.exit(1);
+});

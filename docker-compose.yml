@@ -1,0 +1,94 @@
+# Trial's self-hosted Flagsmith stack.
+#
+# Experimentation is included in the open-source image; it needs three things:
+#   EXPERIMENTATION_ENABLED=true      turn the feature on
+#   USE_POSTGRES_FOR_ANALYTICS=true   keep API + flag analytics in Postgres
+#   WAREHOUSE_CREDENTIALS_SECRET      encrypt stored warehouse connection config
+#
+# Events are written to the same Postgres the flags live in. That is explicitly
+# for evaluation, not production — swap in your own ClickHouse or Databricks
+# for real traffic.
+
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: 'true'
+  EXPERIMENTATION_ENABLED: 'true'
+  WAREHOUSE_CREDENTIALS_SECRET: ${WAREHOUSE_CREDENTIALS_SECRET:-local-dev-warehouse-secret}
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*'
+  FLAGSMITH_DOMAIN: localhost:8000
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-dev-secret}
+  TASK_RUN_METHOD: TASK_PROCESSOR
+  PROMETHEUS_ENABLED: 'true'
+
+volumes:
+  pgdata:
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    container_name: trial_postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d flagsmith -U postgres']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 10s
+
+  migrate-db:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command: [migrate]
+    environment:
+      <<: *flagsmith-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command: [serve]
+    restart: unless-stopped
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - 8000:8000
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', 'python -c "import urllib.request;urllib.request.urlopen(\"http://localhost:8000/health/liveness/\")"']
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  flagsmith-task-processor:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command: [run-task-processor]
+    restart: unless-stopped
+    environment:
+      <<: *flagsmith-env
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  # The demo storefront, served statically. Enabled with `--profile demo`.
+  demo-app:
+    build:
+      context: ./demo-app
+      args:
+        VITE_FLAGSMITH_ENVIRONMENT_ID: ${FLAGSMITH_ENVIRONMENT_KEY:-}
+        VITE_FLAGSMITH_API_URL: http://localhost:8000/api/v1/
+        VITE_FLAGSMITH_EVENTS_URL: http://localhost:8000/api/
+    profiles: ['demo']
+    ports:
+      - 5173:80
+    depends_on:
+      flagsmith:
+        condition: service_healthy

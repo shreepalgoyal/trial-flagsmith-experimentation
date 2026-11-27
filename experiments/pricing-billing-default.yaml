@@ -1,0 +1,53 @@
+apiVersion: trial/v1
+
+name: pricing-billing-default
+description: >
+  Default the pricing table to annual billing instead of monthly, to test
+  whether an annual-first default increases checkout starts.
+
+hypothesis: >
+  Defaulting the pricing table to annual billing will increase checkout starts
+  by at least 10% relative to a monthly default, within two weeks, without
+  increasing the share of visitors who switch away from the default.
+
+flag:
+  name: pricing_billing_default
+  description: Billing period the pricing table opens on.
+  control:
+    value: monthly
+  variants:
+    - key: annual_first
+      value: annual
+      allocation: 50
+
+metric:
+  name: checkout_started
+  event: checkout_started
+  aggregation: occurrence
+  direction: up
+
+secondary_metrics:
+  - name: revenue
+    event: checkout_started
+    aggregation: sum
+    direction: up
+    description: Annualised USD value of the plan the visitor chose.
+
+guardrails:
+  - name: billing_switched_away
+    event: billing_switched_away
+    aggregation: occurrence
+    direction: not_increase
+    description: Visitors who move away from the default billing period.
+
+rollout:
+  percentage: 100
+
+decision:
+  min_chance_to_win: 0.95
+  min_exposures_per_arm: 1000
+  require_guardrails_clear: true
+
+code:
+  paths:
+    - demo-app/src

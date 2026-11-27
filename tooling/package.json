@@ -1,0 +1,22 @@
+{
+  "name": "@trial/cli",
+  "version": "0.1.0",
+  "description": "Experiment protocols as code for Flagsmith: plan, apply, enrol, read out, ship.",
+  "type": "module",
+  "bin": {
+    "trial": "./src/cli.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "trial": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@flagsmith/nodejs": "^9.5.0",
+    "yaml": "^2.6.1"
+  }
+}

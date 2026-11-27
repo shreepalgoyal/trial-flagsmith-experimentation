@@ -1,0 +1,25 @@
+# Secrets and local state
+.env
+.env.local
+.env.*.local
+trial.config.json
+flagsmith.json
+flagsmith/flagsmith.env
+flagsmith.env
+audit.jsonl
+experiments/.locks/
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

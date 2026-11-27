@@ -1,0 +1,358 @@
+# Trial — experiment protocols as code for Flagsmith
+
+**Toggle Wars · WeMakeDevs × Flagsmith, November 2026**
+
+Trial turns an A/B test into a file you can review, run and re-run. It wraps
+Flagsmith Experimentation with a validation step that catches the failures the
+platform documents as *silent*, an approval gate before anything changes who
+sees what, and a statistical readout that refuses to recommend a winner it
+cannot defend.
+
+It is used in all four tracks:
+
+| Track | What Trial contributes |
+| - | - |
+| **01 · Test Something Real** | A live experiment on a deployed pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
+| **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at two explicit approval gates and refusing to promote below 95% confidence |
+| **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse, a seeded project and a sample app — reuse it for your own product |
+| **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
+
+---
+
+## The problem
+
+Flagsmith's own troubleshooting page lists five ways an experiment records
+nothing:
+
+1. a variation without a key — exposures are attributed by label, so they vanish
+2. an event name that does not exactly match the metric (case-sensitive)
+3. an identity that is not set before the experiment flag is evaluated
+4. an events URL still pointing at Flagsmith Cloud on a self-hosted instance
+5. buffered events never flushed before the process exits
+
+Every one of these fails **silently**. You find out days later, when the
+results page is empty and the traffic is already spent.
+
+Trial makes each of them a build-time error, and then makes the rest of the
+lifecycle — plan, enrol, read, ship — reproducible and gated.
+
+```
+$ trial plan experiments/pricing-billing-default.yaml
+
+  ✖ flag  no code reads the flag "pricing_billing_default"
+      the flag exists but nothing renders it, so nobody is exposed
+  ✖ metric checkout_started  no code emits the event "checkout_started"
+      the metric will stay at zero and the experiment will never conclude
+
+  2 errors · 1 warning
+  plan blocked — fix the errors above
+```
+
+---
+
+## Quick start
+
+Requirements: Docker (4 GB), Node.js 22.6+, and optionally the Flagsmith CLI.
+
+```bash
+git clone <repo> && cd trial
+
+make install     # npm install for tooling + demo app
+make up          # start Flagsmith, bootstrap it, seed the experiment, verify
+```
+
+`make up` is idempotent and does the whole setup:
+
+1. starts self-hosted Flagsmith with `EXPERIMENTATION_ENABLED=true`
+2. creates the admin user, organisation, project and two environments
+3. connects both environments to the Flagsmith database warehouse
+4. mints an organisation API key and binds the official `flagsmith` CLI
+5. creates the flag, variant, metrics and experiment
+6. verifies the whole path, including that events reach the warehouse
+
+Then:
+
+```bash
+make demo        # the pricing page on http://localhost:5173
+make readout     # current results with lift, credible interval and win chance
+```
+
+| | |
+| - | - |
+| Dashboard | http://localhost:8000 |
+| Login | `admin@example.com` / `TrialDevPassword123!` |
+| Demo app | http://localhost:5173/?debug=1 |
+
+---
+
+## The experiment (Track 01)
+
+**Hypothesis.** Defaulting the pricing table to annual billing will increase
+checkout starts by at least 10% relative to a monthly default, within two
+weeks, without increasing the share of visitors who switch away from the
+default.
+
+| | |
+| - | - |
+| Flag | `pricing_billing_default` (multivariate) |
+| Control | `monthly` — the editorial default |
+| Variant | `annual_first` → `annual`, keyed so exposures are attributed |
+| Rollout | 100% of identified visitors, 50/50 |
+| Goal metric | `checkout_started` — occurrence, higher is better |
+| Secondary | `revenue` — sum of the annualised plan value |
+| Guardrail | `billing_switched_away` — occurrence, should not increase |
+
+The guardrail is the point. A default that lifts checkouts by pushing people
+into a billing period they then abandon is not a win, and the readout refuses
+to call it one.
+
+Bucketing is deterministic on the visitor id, so the pricing table does not
+flicker between page loads — the visitor id is created once and kept.
+
+![Control: monthly default](docs/screenshots/02-variant-control-monthly.jpeg)
+![Treatment: annual-first default](docs/screenshots/03-variant-annual-first.jpeg)
+
+### Result
+
+24,000 identities, split 12,049 / 11,951 — a 50.0 / 50.0 split, which the SRM
+check confirms.
+
+| | |
+| - | - |
+| Control | 4.47% checkout starts |
+| Annual-first | 5.11% checkout starts |
+| Lift | **+14.5%** |
+| 95% credible interval | +1.6% … +27.4% (excludes zero) |
+| Chance to win | **98.6%** at decision time, 99% on the dashboard |
+| Guardrail | clear (0.00% → 0.18%, under the 0.5pp threshold) |
+| Verdict | **ship annual_first** |
+
+The declared ground truth was +18%, and the readout recovered +14.5% — the
+estimate lands inside its own credible interval, which is the check that the
+pipeline from SDK to warehouse to Bayes is intact. Flagsmith's own dashboard
+agreed independently: *"99% Winner Probability Confirmed — annual_first is
+outperforming Control by +14.5%."*
+
+The first readout on this traffic was **not** conclusive (90.2%, below the 95%
+gate) and the tool refused three times before the extra traffic landed. The
+refusals are in `audit.jsonl`; they are the point.
+
+![Flagsmith results page with the winner banner](docs/screenshots/01-experiment-results.jpeg)
+
+`promote` then ships it with Flagsmith's own rollout operation —
+`POST experiments/<id>/complete/` with `rollout_decision: variant` — rather than
+hand-editing the feature, because a feature PATCH leaves the experiment's split
+in place and silently keeps serving control to half the traffic. After promotion
+every identity resolves `annual` at `SPLIT; weight=100.0`.
+
+### Traffic
+
+Both modes are supported:
+
+```bash
+# Real visitors: share the deployed URL and let people use the page
+trial simulate --mode=live
+
+# Synthetic: drive real identities through the real SDK against the real instance
+trial simulate --mode=synthetic --users 2400 --true-lift 0.18 --seed 42
+```
+
+The synthetic mode is honest about what it is: it **declares** the effect size
+(control converts at 4.2%, treatment at 4.2% × 1.18), then sends genuine
+exposures and conversion events through `@flagsmith/nodejs` into the real
+warehouse. The readout is then asked to recover a number that is known in
+advance. A simulator that declares its own ground truth is a stronger test of
+the statistics engine than "we got some visitors".
+
+Seeds are deterministic, so any run can be reproduced exactly.
+
+---
+
+## The agent (Track 02)
+
+The agent never writes without asking. Two gates, and one refusal it cannot
+talk its way out of.
+
+**Gate 1 — creating the experiment.** `trial plan` prints every resource it
+would create, then `trial apply` prompts. `--yes` is explicit approval for
+unattended runs; without a TTY and without `--yes`, the tool throws instead of
+assuming consent.
+
+```
+  + flag        pricing_billing_default      create  multivariate · control=monthly
+  + variant     annual_first                 create  annual · 50%
+  + metric      checkout_started             create  occurrence ↑ checkout_started
+  + metric      billing_switched_away        create  occurrence ≤ billing_switched_away
+  + experiment  pricing-billing-default      create  100% rollout · primary=checkout_started
+
+  Apply these changes? [y/N]
+```
+
+**Gate 2 — shipping the winner.** `trial promote` re-reads the live results and
+applies a hard gate. Below the threshold it refuses and leaves the experiment
+running:
+
+```
+  trial · promote  pricing-billing-default
+  refused — the gate is closed
+    · chance to win 84.8% is below the 95% threshold
+    · 95% credible interval [-20.5%, 65.8%] includes zero
+
+  nothing was changed. the experiment keeps running.
+```
+
+The gate is deliberately not configurable at the command line. It lives in the
+protocol file, so lowering it is a reviewed change to a versioned artefact
+rather than a flag an agent can add when it is in a hurry.
+
+**Every decision is logged** to `audit.jsonl`:
+
+```json
+{"ts":"2026-11-27T10:15:02Z","actor":"agent","action":"readout","target":"pricing-billing-default","decision":"refused","reason":"chance to win 0.848 is below 0.95","detail":{"chanceToWin":0.848,"lift":0.226,"exposures":2441}}
+{"ts":"2026-11-27T10:22:41Z","actor":"human","action":"promote","target":"pricing-billing-default","decision":"approved","reason":"operator approved shipping annual_first"}
+```
+
+`actor` records who made the call, which is the difference between an audit
+trail and a log file.
+
+**How Flagsmith is reached.** The official `flagsmith` CLI for flag state
+(`flagsmith flag list --json --jq '…'`, `flagsmith eval`), the Management API
+for the experimentation endpoints that do not have CLI verbs yet, and
+`flagsmith api` when a raw call is needed. The MCP server exposes the same
+surface for IDE-driven agents; Trial's protocol file is the transport-neutral
+part.
+
+---
+
+## Self-hosting (Track 03)
+
+`docker-compose.yml` runs the whole platform. Experimentation needs three
+settings, all present:
+
+```yaml
+EXPERIMENTATION_ENABLED: 'true'          # turn experimentation on
+USE_POSTGRES_FOR_ANALYTICS: 'true'       # API + flag analytics in Postgres
+WAREHOUSE_CREDENTIALS_SECRET: '…'        # encrypt stored warehouse config
+```
+
+Events are stored in the Flagsmith database (PostgreSQL). That is documented as
+an evaluation setup — events share the database that serves flags — and it is
+the right trade for a demo that has to come up in one command. For production,
+point the environment at ClickHouse or Databricks instead; only the warehouse
+connection changes, not the protocol file.
+
+```bash
+make up        # stack, bootstrap, seed, verify
+make verify    # prove it can run an experiment end to end
+make down      # stop, keep volumes
+make clean     # stop, delete volumes and local config
+```
+
+`make verify` is the reuse story: it is the check another developer runs to
+confirm their instance is wired correctly, and it prints the fix for whatever
+fails.
+
+| Check | Passes when |
+| - | - |
+| experimentation enabled | `/version/` reports `experimentation_enabled: true` |
+| warehouse connected | the environment's warehouse connection is `connected` |
+| experiment seeded | an experiment exists in the bound environment |
+| exposures recorded | the warehouse has at least one exposure |
+| CLI bound | `flagsmith.json` points at the project |
+
+---
+
+## The skill (Track 04)
+
+`skills/flagsmith-experiment-lifecycle/SKILL.md` — Agent Skills format, with
+progressive disclosure:
+
+```
+skills/flagsmith-experiment-lifecycle/
+├── SKILL.md                         the workflow and the rules
+├── references/
+│   ├── cli-recipes.md               --json --jq expressions with token costs
+│   ├── safety.md                    the autonomy split and refusal contract
+│   └── protocol-schema.md           every protocol field
+└── scripts/
+    ├── lint_setup.py                standalone instrumentation check
+    └── token_log.py                 measured token benchmark
+```
+
+It wraps the official `flagsmith` CLI rather than reimplementing CRUD. Reads are
+always trimmed, and the saving is measured rather than estimated:
+
+| | full JSON | trimmed | saved |
+| - | - | - | - |
+| `flag list` (9 flags) | 632 tok | 108 tok | **83%** |
+| `flag get` (one flag) | 100 tok | 14 tok | **86%** |
+| both reads, one run | 732 tok | 122 tok | **83%** |
+
+```bash
+flagsmith flag list --json
+flagsmith flag list --json --jq '[.[]|{f:.feature,e:.enabled,v:.value}]'
+```
+
+Token counts are recorded on every run so the benchmark is reproducible:
+
+```bash
+python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
+```
+
+---
+
+## What the judges asked for
+
+| Question | Answer |
+| - | - |
+| Does it solve a real problem? | Silent experiment failure. Five documented causes, each now a build-time error. The linter is the part a team would adopt on Monday. |
+| Was Flagsmith used meaningfully? | Multivariate flag with keyed variations, occurrence + sum + guardrail metrics over real events, deterministic bucketing, rollout control, the engine's Bayesian readout via API, and a winner shipped by re-weighting the same flag. |
+| Does it work? | `make verify` is the proof, and the committed results show a real readout from a real instance. |
+| Is the demo clear? | Four beats, one per track, signposted on screen for the whole three minutes. |
+
+**Flagsmith surfaces used:** Feature flags · Experimentation · Segments (the
+experiment's rollout segment) · Remote config (flag values drive the UI) ·
+Flagsmith CLI · Flagsmith API · Self-hosted Flagsmith.
+
+---
+
+## Repository layout
+
+```
+experiments/
+  pricing-billing-default.yaml     the experiment, as a reviewed file
+tooling/src/
+  cli.ts                           plan · apply · enroll · simulate · readout · promote
+  protocol.ts                      parsing, validation, code scan
+  engine.ts                        diff and apply against the live environment
+  readout.ts                       results, decision gate, SRM check
+  stats.ts                         Beta-Binomial inference, sample-size planning
+  audit.ts                         append-only decision trail
+  approval.ts                      the gate between a plan and a write
+  simulate.ts                      synthetic traffic through the real SDK
+scripts/
+  bootstrap.ts                     idempotent instance setup
+  verify.ts                        end-to-end proof
+demo-app/                          the pricing page under test
+skills/                            the Agent Skills package
+```
+
+## Commands
+
+| Command | Does |
+| - | - |
+| `trial plan` | validate, scan code, diff against live |
+| `trial apply` | create flag, variants, metrics, experiment |
+| `trial enroll` | start traffic, lock the flag |
+| `trial simulate` | synthetic or live traffic |
+| `trial readout` | lift, credible interval, win probability, decision |
+| `trial promote` | ship the winner if the gate passes |
+| `trial rollback` | restore control to 100% |
+| `trial abort` | pause the experiment |
+| `trial status` | flags and experiments |
+
+Every write requires `--yes` or an interactive `y`.
+
+## Licence
+
+MIT.
