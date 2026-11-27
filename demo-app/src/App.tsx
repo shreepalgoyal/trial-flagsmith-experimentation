@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { experimentValue, initFlagsmith, track } from "./flagsmith";
+import { experimentValue, initFlagsmith, remoteConfig, track } from "./flagsmith";
 
 type Billing = "monthly" | "annual";
+
+type Copy = {
+  eyebrow: string;
+  headline: string;
+  sub: string;
+};
+
+const DEFAULT_COPY: Copy = {
+  eyebrow: "Pricing",
+  headline: "Predictable pricing for teams that ship.",
+  sub: "Every plan includes experiment readouts, so you can find out what works before you commit the quarter.",
+};
 
 type Plan = {
   id: string;
@@ -60,6 +72,7 @@ export default function App() {
   const [defaultBilling, setDefaultBilling] = useState<Billing>("monthly");
   const [variant, setVariant] = useState<string>("control");
   const [started, setStarted] = useState<Plan | null>(null);
+  const [copy, setCopy] = useState<Copy>(DEFAULT_COPY);
 
   const debug = useMemo(
     () => new URLSearchParams(window.location.search).get("debug") === "1",
@@ -78,6 +91,9 @@ export default function App() {
       setVariant(value === "annual" ? "annual_first" : "control");
       setDefaultBilling(resolved);
       setBilling(resolved);
+      // Plain remote config, no experiment attached: the headline lives in
+      // Flagsmith so copy changes do not need a deploy.
+      setCopy(remoteConfig<Copy>("pricing_hero", DEFAULT_COPY));
       track("pricing_viewed");
     })();
     return () => {
@@ -130,16 +146,9 @@ export default function App() {
       </header>
 
       <section className="hero">
-        <p className="eyebrow">Pricing</p>
-        <h1>
-          Predictable pricing for
-          <br />
-          teams that ship.
-        </h1>
-        <p className="sub">
-          Every plan includes experiment readouts, so you can find out what
-          works before you commit the quarter.
-        </p>
+        <p className="eyebrow">{copy.eyebrow}</p>
+        <h1>{copy.headline}</h1>
+        <p className="sub">{copy.sub}</p>
 
         <div className="toggle" role="group" aria-label="Billing period">
           <button

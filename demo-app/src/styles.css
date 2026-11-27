@@ -109,6 +109,7 @@ body {
   line-height: 1.06;
   letter-spacing: -0.035em;
   font-weight: 620;
+  white-space: pre-line;
 }
 
 .sub {

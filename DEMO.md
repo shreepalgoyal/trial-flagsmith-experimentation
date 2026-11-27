@@ -7,9 +7,10 @@ labelled.
 ## Before recording
 
 ```bash
-make up                  # stack + bootstrap + seed, idempotent
-make simulate            # 11k+ exposures so the readout is conclusive
-open http://localhost:8000      # log in as admin@example.com
+export PATH="$PWD/bin:$PATH"   # so `trial …` resolves
+make up                        # stack + bootstrap + seed, idempotent
+make simulate                  # traffic so the readout is conclusive
+open http://localhost:8000     # log in as admin@example.com
 open http://localhost:5173/?debug=1
 ```
 
@@ -51,14 +52,15 @@ dashboard.
 
 ```bash
 trial readout
-trial promote
+trial promote --check
 ```
 
-If the data is thin or a guardrail moved, the gate refuses. This is the beat
-worth recording carefully: **an agent saying no**.
+The gate refuses while the evidence is thin. This is the beat worth recording
+carefully: **an agent saying no**.
 
 **Say:** *"It won't ship below 95% confidence, and it won't ship past a
-guardrail. Nothing changed — the experiment keeps running."*
+guardrail. `--check` is the same gate for CI — it writes nothing and answers
+with an exit code."*
 
 Show `audit.jsonl` with the refusal line.
 
@@ -74,11 +76,11 @@ trial promote
 Then the token measurement:
 
 ```bash
-python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
+python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py workflow
 ```
 
-**Say:** *"The skill wraps the official CLI. Trimming the JSON with `--jq` cuts
-the agent's read cost by 85% — measured, on every run."*
+**Say:** *"The skill wraps the official CLI. Inspecting a live experiment costs
+283 tokens instead of 2,908 — measured on every run, not estimated."*
 
 ## Beat 5 — reuse (2:20–2:50) · Track 03
 
@@ -133,4 +135,17 @@ Fill these in after the final run so the video and the submission text agree:
 | 95% credible interval | +1.6% … +27.4% |
 | Chance to win | 98.6% (dashboard: 99%) |
 | Guardrail | clear (0.00% → 0.18%) |
-| Token saving | 83% on flag reads (732 → 122 tokens) |
+| Inspection cost | 283 tokens vs 2,908 (90% less) |
+
+## Optional beat — a second environment
+
+Proves the protocol is not tied to one instance state:
+
+```bash
+export TRIAL_ENVIRONMENT_KEY=$FLAGSMITH_DEVELOPMENT_ENVIRONMENT_KEY TRIAL_ENV=Development
+trial apply --yes && trial enroll --yes
+trial promote --check     # Development has its own results and its own lock
+unset TRIAL_ENVIRONMENT_KEY TRIAL_ENV
+```
+
+Locks are per environment, so this cannot disturb Production.

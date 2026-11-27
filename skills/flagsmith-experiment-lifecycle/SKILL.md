@@ -42,12 +42,13 @@ Skip it for plain feature toggles — `flagsmith flag enable` is enough there.
 Read what exists before proposing anything. Three cheap calls:
 
 ```bash
-flagsmith config --json | jq -c '{project,environment,api}'
+flagsmith config --json --jq '{p:.project.value,e:.environment.value}'
 flagsmith flag list --json --jq '[.[] | {f:.feature,e:.enabled,v:.value}]'
 trial status
 ```
 
-Do not list every flag in full JSON. The trimmed form is ~8x smaller.
+Do not list every flag in full JSON. The trimmed form is ~78% smaller on a
+ten-flag project, and ~90% smaller for a whole inspection run.
 
 ### 2. Write the protocol, then validate
 
@@ -139,10 +140,22 @@ trial promote --yes       # refuses below 95% confidence
 trial rollback --yes      # restore control to 100%
 ```
 
-The gate refuses promotion when the chance to win is under 95%, the credible
-interval includes zero, either arm is under the minimum exposure count, or a
+In CI or any unattended context, use the read-only gate instead. It writes
+nothing, prompts for nothing, and communicates through the exit code:
+
+```bash
+trial promote --check --json    # exit 0 promotable, 1 not
+```
+
+The gate refuses promotion when the chance to win is under 95%, the interval
+says the variant is worse, either arm is under the minimum exposure count, or a
 guardrail moved the wrong way. When it refuses, report the reasons verbatim and
 leave the experiment running.
+
+`trial rollback` closes a running experiment with a control decision before
+restoring the flag. Editing the flag alone does not work: a live experiment
+overrides the feature's base value, so the treatment stays live while the tool
+reports success.
 
 ## Reporting back
 

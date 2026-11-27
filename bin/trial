@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the Trial CLI from a checkout without a global install.
+#
+#   ./bin/trial plan
+#   export PATH="$PWD/bin:$PATH" && trial plan
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec node --experimental-strip-types "$here/../tooling/src/cli.ts" "$@"

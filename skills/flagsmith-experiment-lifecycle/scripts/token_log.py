@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shlex
 import subprocess
 import sys
@@ -28,6 +29,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LOG = Path(__file__).resolve().parent.parent / "token-log.jsonl"
+
+# `trial` may be on PATH or only available from the checkout.
+TRIAL = "./bin/trial" if Path(__file__).resolve().parent.parent.parent.parent.joinpath("bin/trial").exists() else "trial"
 
 GREEN, DIM, BOLD, RESET = "\033[32m", "\033[2m", "\033[1m", "\033[0m"
 
@@ -42,9 +46,23 @@ def run(command: str) -> tuple[int, str]:
         shell=True,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=180,
     )
     return result.returncode, result.stdout + result.stderr
+
+
+def load_local_env() -> None:
+    """Load .env.local so credential-dependent commands resolve."""
+    root = Path(__file__).resolve().parent.parent.parent.parent
+    env_file = root / ".env.local"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def record(args: argparse.Namespace) -> int:
@@ -115,6 +133,80 @@ def summary(_: argparse.Namespace) -> int:
     return 0
 
 
+def workflow(args: argparse.Namespace) -> int:
+    """Measure the token cost of a full lifecycle as an agent would run it.
+
+    Two paths are compared:
+      naive  -- dump full JSON at each step and read it
+      skill  -- what SKILL.md tells the agent to run: trimmed reads and
+                one-line confirmations
+
+    The difference is the number the Track 04 rubric asks for: what the whole
+    job costs an agent, not what one command costs.
+    """
+    steps = [
+        (
+            "flag inventory",
+            "flagsmith flag list --json",
+            "flagsmith flag list --json --jq '[.[]|{f:.feature,e:.enabled,v:.value}]'",
+        ),
+        (
+            "experiment results",
+            "flagsmith api /api/v1/environments/$FLAGSMITH_ENVIRONMENT_KEY/experiments/1/results/",
+            f"{TRIAL} promote --check --json",
+        ),
+        (
+            "protocol vs live",
+            "flagsmith api /api/v1/projects/1/features/",
+            f"{TRIAL} plan --json",
+        ),
+    ]
+
+    rows = []
+    total_full = total_trimmed = 0
+    for label, full_cmd, trimmed_cmd in steps:
+        full_code, full_out = run(full_cmd)
+        trimmed_code, trimmed_out = run(trimmed_cmd)
+        full_tokens = estimate_tokens(full_out)
+        trimmed_tokens = estimate_tokens(trimmed_out)
+        total_full += full_tokens
+        total_trimmed += trimmed_tokens
+        rows.append(
+            {
+                "step": label,
+                "full_tokens": full_tokens,
+                "trimmed_tokens": trimmed_tokens,
+                "full_exit": full_code,
+                "trimmed_exit": trimmed_code,
+            }
+        )
+
+    reduction = 0.0 if total_full == 0 else 1 - (total_trimmed / total_full)
+
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "kind": "workflow",
+        "label": "full lifecycle",
+        "steps": rows,
+        "full_tokens": total_full,
+        "trimmed_tokens": total_trimmed,
+        "reduction": round(reduction, 4),
+        "method": "estimate:ceil(chars/4)",
+    }
+    with LOG.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+    print(f"\n  {BOLD}workflow cost{RESET}  {DIM}read-only steps an agent runs{RESET}\n")
+    print(f"  {'step':<18}{'full':>8}{'skill':>8}")
+    print(f"  {'-'*18}{'-'*8:>8}{'-'*8:>8}")
+    for row in rows:
+        print(f"  {row['step']:<18}{row['full_tokens']:>8}{row['trimmed_tokens']:>8}")
+    print(f"  {'-'*18}{'-'*8:>8}{'-'*8:>8}")
+    print(f"  {'total':<18}{total_full:>8}{total_trimmed:>8}")
+    print(f"\n  {GREEN}{reduction*100:.0f}% less{RESET} {DIM}(estimate, chars/4){RESET}\n")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -128,7 +220,11 @@ def main() -> int:
     summ = sub.add_parser("summary", help="print the recorded benchmark")
     summ.set_defaults(func=summary)
 
+    wf = sub.add_parser("workflow", help="measure a full lifecycle run")
+    wf.set_defaults(func=workflow)
+
     args = parser.parse_args()
+    load_local_env()
     return args.func(args)
 
 

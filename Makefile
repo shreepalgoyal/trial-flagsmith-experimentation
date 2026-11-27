@@ -103,3 +103,11 @@ tokenlog:
 
 lint:
 	@python3 skills/flagsmith-experiment-lifecycle/scripts/lint_setup.py --root .
+
+test:
+	@echo "→ lifecycle logic"
+	@node --test --experimental-strip-types "tooling/test/*.test.ts"
+	@echo "→ demo app types"
+	@cd demo-app && npx tsc --noEmit
+	@echo "→ instrumentation"
+	@python3 skills/flagsmith-experiment-lifecycle/scripts/lint_setup.py --root .

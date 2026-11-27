@@ -165,8 +165,7 @@ async function main() {
     env.warehouse = warehouse;
   }
 
-  const envFile = path.join(ROOT, "flagsmith.env");
-  const existingCliKey = existsSync(envFile)
+  const envFile = path.join(ROOT, "flagsmith.env");  const existingCliKey = existsSync(envFile)
     ? readFileSync(envFile, "utf8").match(/FLAGSMITH_API_KEY_localhost_8000="?([^"\n]+)"?/)?.[1]
     : undefined;
 
@@ -231,6 +230,29 @@ async function main() {
       path.join(ROOT, "flagsmith.json"),
       `${JSON.stringify({ project: Number(project.id), environment: production.api_key }, null, 2)}\n`,
     );
+  });
+
+  // A plain remote-config flag, unrelated to the experiment: the pricing page
+  // reads its headline from here so copy changes need no deploy. Seeding it
+  // makes the demo self-contained and shows flags doing work beyond the test.
+  await step("seed remote-config flag pricing_hero", async () => {
+    const features = asList(await api(`/projects/${project.id}/features/?page_size=200`, { token }));
+    if (features.some((f) => f.name === "pricing_hero")) return;
+    await api(`/projects/${project.id}/features/`, {
+      method: "POST",
+      token,
+      body: {
+        name: "pricing_hero",
+        type: "STANDARD",
+        description: "Hero copy for the pricing page, as JSON. Remote config, not an experiment.",
+        default_enabled: true,
+        initial_value: JSON.stringify({
+          eyebrow: "Pricing",
+          headline: "Predictable pricing for\nteams that ship.",
+          sub: "Every plan includes experiment readouts, so you can find out what works before you commit the quarter.",
+        }),
+      },
+    });
   });
 
   // Point the demo app at this instance.

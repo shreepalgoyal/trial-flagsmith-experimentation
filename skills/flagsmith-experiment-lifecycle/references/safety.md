@@ -4,7 +4,7 @@
 
 | Action | Agent may | Needs a human |
 | - | - | - |
-| list, get, eval, readout, plan | yes | no |
+| list, get, eval, readout, `plan`, `promote --check` | yes | no |
 | create a flag, metric or experiment | no | yes |
 | start an experiment (`enroll`) | no | yes |
 | promote a winner (`promote`) | no | yes |

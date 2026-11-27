@@ -74,6 +74,29 @@ export function track(event: string, value?: number): void {
   }
 }
 
+/**
+ * Remote config: a flag whose value is JSON, read once per render.
+ *
+ * This is not part of the experiment — it is the ordinary "change copy without
+ * a deploy" case, and it keeps the pricing page's headline in Flagsmith rather
+ * than in a build.
+ */
+export function remoteConfig<T>(feature: string, fallback: T): T {
+  if (!ready) return fallback;
+  try {
+    // `fallback` is accepted here for JSON values even though the SDK types it
+    // narrowly; parse defensively rather than trusting the shape.
+    const value = flagsmith.getValue(feature, { json: true, fallback: fallback as any });
+    return (value ?? fallback) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function isReady(): boolean {
+  return ready;
+}
+
 window.addEventListener("beforeunload", () => {
   if (ready) void flagsmith.flushEvents();
 });

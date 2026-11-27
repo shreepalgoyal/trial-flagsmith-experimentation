@@ -90,13 +90,16 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const log = audit(config);
 
-  ui.header("trial · plan", `${config.apiUrl}  ${config.environment ?? ""}`.trim());
+  const quiet = Boolean(flags.json);
+  if (!quiet) ui.header("trial · plan", `${config.apiUrl}  ${config.environment ?? ""}`.trim());
 
   const summary = planningSummary({} as Protocol);
-  console.log(
-    `  ${ui.c.dim("power")}   ${ui.num(summary.perArm)} identities/arm to detect ${ui.c.cyan("+15%")} at 80% power ${ui.c.dim(`(assuming a ${(summary.baseline * 100).toFixed(1)}% baseline)`)}`,
-  );
-  console.log();
+  if (!quiet) {
+    console.log(
+      `  ${ui.c.dim("power")}   ${ui.num(summary.perArm)} identities/arm to detect ${ui.c.cyan("+15%")} at 80% power ${ui.c.dim(`(assuming a ${(summary.baseline * 100).toFixed(1)}% baseline)`)}`,
+    );
+    console.log();
+  }
 
   let errors = 0;
   let warnings = 0;
@@ -104,16 +107,36 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
 
   for (const file of files) {
     const protocol = loadProtocol(file);
-    const counts = showFindings([...validate(protocol), ...scanCode(protocol, config.root)]);
+    const findings = [...validate(protocol), ...scanCode(protocol, config.root)];
+    const counts = quiet
+      ? {
+          errors: findings.filter((f) => f.level === "error").length,
+          warnings: findings.filter((f) => f.level === "warn").length,
+        }
+      : showFindings(findings);
     errors += counts.errors;
     warnings += counts.warnings;
 
+    const lock = readLock(config, protocol, envKey);
+    if (lock && (lock.status === "promoted" || lock.status === "completed")) {
+      if (!quiet) {
+        console.log(
+          `  ${ui.c.yellow("concluded")}  shipped ${ui.c.bold(String(lock.winner ?? "a winner"))} ${ui.c.dim(`on ${String(lock.promotedAt ?? "").slice(0, 10)}`)} — no changes proposed`,
+        );
+        console.log();
+      }
+      payload.push({ protocol: protocol.name, changes: [], concluded: true, findings });
+      continue;
+    }
+
     const state = await resolveSafe(api, protocol, config, envKey);
     const changes = diff(protocol, state);
-    console.log();
-    showPlan(changes);
-    console.log();
-    payload.push({ protocol: protocol.name, changes });
+    if (!quiet) {
+      console.log();
+      showPlan(changes);
+      console.log();
+    }
+    payload.push({ protocol: protocol.name, changes, findings });
   }
 
   log.write({
@@ -125,13 +148,14 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
     detail: { fingerprint: fingerprint(payload), changes: files.length },
   });
 
-  ui.summary({ errors, warnings });
+  if (!quiet) ui.summary({ errors, warnings });
   if (errors > 0) {
-    console.log(`  ${ui.c.red("plan blocked")} — fix the errors above\n`);
+    if (!quiet) console.log(`  ${ui.c.red("plan blocked")} — fix the errors above\n`);
+    if (quiet) console.log(JSON.stringify({ ok: false, errors, warnings, protocol: payload }, null, 2));
     return 1;
   }
   if (flags.json) {
-    console.log(JSON.stringify({ protocol: payload, fingerprint: fingerprint(payload) }, null, 2));
+    console.log(JSON.stringify({ ok: true, errors, warnings, protocol: payload, fingerprint: fingerprint(payload) }, null, 2));
   } else {
     console.log(`  ${ui.c.dim("apply with:")} trial apply --yes\n`);
   }
@@ -168,9 +192,25 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
       return 1;
     }
 
-    const lock = readLock(config, protocol);
+    const lock = readLock(config, protocol, envKey);
+
+    // A concluded experiment must not be re-applied. Before this guard, running
+    // the lifecycle again reset the flag's base value back to control, silently
+    // undoing the rollout that promote had just shipped.
+    if (lock && (lock.status === "promoted" || lock.status === "completed")) {
+      console.log(
+        `  ${ui.c.yellow("already concluded")}  ${protocol.name} shipped ${ui.c.bold(String(lock.winner ?? "a winner"))}`,
+      );
+      console.log(
+        `  ${ui.c.dim("nothing to apply — remove experiments/.locks/ to start a fresh experiment, or edit the protocol")}\n`,
+      );
+      continue;
+    }
+
     if (lock && lock.status === "running") {
-      console.log(`  ${ui.c.red("refusing")} ${protocol.name} is enrolled. Run \`trial abort\` first.\n`);
+      console.log(
+        `  ${ui.c.red("refusing")} ${protocol.name} is enrolled. Run \`trial abort\` first.\n`,
+      );
       return 1;
     }
 
@@ -208,7 +248,7 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
       console.log(`  ${ui.c.dim("·")} ${line}`),
     );
 
-    writeLock(config, protocol, {
+    writeLock(config, protocol, envKey, {
       status: "created",
       featureId: applied.feature!.id,
       experimentId: applied.experiment!.id,
@@ -238,7 +278,7 @@ async function cmdEnroll(config: Config, file: string, flags: Flags): Promise<nu
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
   const log = audit(config);
-  const lock = readLock(config, protocol);
+  const lock = readLock(config, protocol, envKey);
 
   if (!lock?.experimentId) throw new Error("run `trial apply` first");
 
@@ -284,7 +324,7 @@ async function cmdEnroll(config: Config, file: string, flags: Flags): Promise<nu
     {},
   );
 
-  writeLock(config, protocol, { ...lock, status: "running", startedAt: new Date().toISOString() });
+  writeLock(config, protocol, envKey, { ...lock, status: "running", startedAt: new Date().toISOString() });
   log.write({
     actor: "agent",
     action: "enroll",
@@ -372,7 +412,7 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol);
+  const lock = readLock(config, protocol, envKey);
   if (!lock?.experimentId) throw new Error("run `trial apply` and `trial enroll` first");
 
   const refresh = await requestRefresh(api, envKey, lock.experimentId);
@@ -552,15 +592,60 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol);
+  const lock = readLock(config, protocol, envKey);
   if (!lock?.experimentId) throw new Error("nothing to promote; run apply, enroll and readout first");
 
   const log = audit(config);
 
+  // The gate must judge current data, not whatever the last readout cached.
+  // This is best-effort: the engine allows one refresh per five minutes, and a
+  // 429 just means the cached figures are under five minutes old.
+  const refresh = await requestRefresh(api, envKey, lock.experimentId);
+  if (refresh.refreshed) {
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+  }
+
   const data = await readout(api, protocol, envKey, lock.experimentId);
-  if (!data) throw new Error("no results to decide on");
+  if (!data) {
+    throw new Error(
+      "no results to decide on — the warehouse has no exposures for this experiment yet",
+    );
+  }
 
   const decision = decide(protocol, data);
+
+  // Read-only gate for CI and agents: report the verdict, exit 0 or 1, write
+  // nothing and never prompt. A pipeline step can branch on this safely.
+  if (flags.check) {
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            promotable: decision.promote,
+            reasons: decision.reasons,
+            chanceToWin: decision.goalMetric?.inference?.chanceToWin ?? null,
+            lift: decision.goalMetric?.inference?.lift ?? null,
+            interval: decision.goalMetric?.inference?.interval ?? null,
+            winner: decision.goalMetric?.treatment ?? null,
+            exposures: data.totalExposed,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(
+        `  ${decision.promote ? ui.c.green("promotable") : ui.c.red("not promotable")}  ${data.experimentName}`,
+      );
+      for (const reason of decision.reasons) console.log(`    ${ui.c.dim("·")} ${reason}`);
+      if (decision.goalMetric?.inference) {
+        console.log(
+          `    ${ui.c.dim("win")} ${(decision.goalMetric.inference.chanceToWin * 100).toFixed(1)}%  ${ui.c.dim("lift")} ${ui.pct(decision.goalMetric.inference.lift)}`,
+        );
+      }
+    }
+    return decision.promote ? 0 : 1;
+  }
 
   ui.header("trial · promote", protocol.name);
 
@@ -628,7 +713,7 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
     initial_value: String(variant.value),
   });
 
-  writeLock(config, protocol, {
+  writeLock(config, protocol, envKey, {
     ...lock,
     status: "promoted",
     promotedAt: new Date().toISOString(),
@@ -651,9 +736,10 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
 // ------------------------------------------------------------ rollback
 
 async function cmdRollback(config: Config, file: string, flags: Flags): Promise<number> {
+  const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol);
+  const lock = readLock(config, protocol, envKey);
   if (!lock?.featureId) throw new Error("nothing to roll back");
 
   ui.header("trial · rollback", protocol.name);
@@ -668,8 +754,28 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
     return 0;
   }
 
-  // Restore the control value and take the winning variant's weight to zero.
-  // The mv-option endpoint needs the full representation on PUT.
+  // A running or paused experiment overrides the feature's base value, so
+  // editing the feature alone leaves the treatment live while reporting
+  // success. Close the experiment with a control decision first.
+  const experiment = await api.getExperiment(envKey, lock.experimentId);
+  let closedViaExperiment = false;
+  if (experiment.status === "running" || experiment.status === "paused") {
+    try {
+      await api.call(
+        "POST",
+        `/environments/${envKey}/experiments/${lock.experimentId}/complete/`,
+        { rollout_decision: "control" },
+      );
+      closedViaExperiment = true;
+    } catch (error: any) {
+      console.log(
+        `  ${ui.c.yellow("note")} could not close the experiment (${error?.status ?? "?"}); editing the flag directly`,
+      );
+    }
+  }
+
+  // Belt and braces: restore the base value and take the variant's weight to
+  // zero, which also covers an experiment that was already completed.
   const feature = await api.getFeature(config.projectId!, lock.featureId);
   const winner = lock.winner as string | undefined;
   const option = feature.multivariate_options?.find((o: any) => o.key === winner);
@@ -691,16 +797,26 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
     initial_value: String(protocol.flag.control.value),
   });
 
+  writeLock(config, protocol, envKey, {
+    ...lock,
+    status: "rolled_back",
+    rolledBackAt: new Date().toISOString(),
+  });
+
   const log = audit(config);
   log.write({
     actor: "agent",
     action: "rollback",
     target: protocol.name,
     decision: "applied",
-    detail: { restored: protocol.flag.control.value },
+    detail: {
+      restored: protocol.flag.control.value,
+      closedExperiment: closedViaExperiment,
+      previousStatus: experiment.status,
+    },
   });
 
-  console.log(`  ${ui.c.green("✓")} rolled back\n`);
+  console.log(`  ${ui.c.green("✓")} rolled back — control is live for everyone\n`);
   return 0;
 }
 
@@ -710,7 +826,7 @@ async function cmdAbort(config: Config, file: string, flags: Flags): Promise<num
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol);
+  const lock = readLock(config, protocol, envKey);
   if (!lock?.experimentId) throw new Error("nothing to abort");
 
   const approved = await confirm("stop the experiment", {
@@ -720,7 +836,7 @@ async function cmdAbort(config: Config, file: string, flags: Flags): Promise<num
   if (!approved) return 0;
 
   await api.call("POST", `/environments/${envKey}/experiments/${lock.experimentId}/pause/`, {});
-  writeLock(config, protocol, { ...lock, status: "paused" });
+  writeLock(config, protocol, envKey, { ...lock, status: "paused" });
   audit(config).write({
     actor: "agent",
     action: "abort",
@@ -773,10 +889,14 @@ async function cmdStatus(config: Config): Promise<number> {
 
   if (result.status === 0 && result.stdout.trim()) {
     const flags = JSON.parse(result.stdout);
+    const clip = (value: unknown) => {
+      const text = value === null || value === undefined ? "—" : String(value);
+      return text.length > 36 ? `${text.slice(0, 33)}…` : text;
+    };
     ui.table(
       flags.map((f: any) => [
         f.feature,
-        f.value ?? "—",
+        clip(f.value),
         f.enabled ? ui.c.green("on") : ui.c.grey("off"),
         `${f.segment_overrides} seg`,
       ]),
@@ -849,9 +969,15 @@ async function main() {
     --true-lift <f>            declared effect to recover    ${ui.c.dim("default 0.18")}
     --base-rate <f>            control conversion rate       ${ui.c.dim("default 0.042")}
     --seed <n>                 reproducible run              ${ui.c.dim("default 42")}
+    --concurrency <n>          parallel identities           ${ui.c.dim("default 8")}
+
+  ${ui.c.dim("targeting another environment")}
+    TRIAL_ENVIRONMENT_KEY=<key> TRIAL_ENV=Development trial apply
+    Locks are per environment, so Development and Production keep separate state.
 
   ${ui.c.dim("every write is gated")} — nothing changes without --yes or an explicit y.
   ${ui.c.dim("every decision appends to")} audit.jsonl
+  ${ui.c.dim("read-only gate for CI")} trial promote --check
 `);
       process.exit(0);
     default:

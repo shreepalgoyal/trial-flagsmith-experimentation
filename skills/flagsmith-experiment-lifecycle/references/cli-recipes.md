@@ -19,6 +19,14 @@ flagsmith flag list --json
 flagsmith flag list --json --jq '[.[] | {f:.feature,e:.enabled,v:.value}]'
 ```
 
+## Resolved context
+
+`config --json` nests each value with its source, so unwrap it:
+
+```bash
+flagsmith config --json --jq '{p:.project.value,e:.environment.value}'
+```
+
 ## One flag
 
 ```bash
@@ -48,16 +56,12 @@ Exits non-zero when the flag is off — no JSON parsing needed.
 Use this when a command does not exist yet. It still respects the CLI's auth,
 including OIDC in CI.
 
+The path includes `/api/v1/`. Without it the CLI requests the SPA and returns
+an HTML page, which looks like data and is not.
+
 ```bash
-flagsmith api /environments/$ENV/experiments/ \
+flagsmith api /api/v1/environments/$ENV/experiments/ \
   --jq '{count, running: .status_counts.running}'
-```
-
-## Change a flag (needs approval, see safety.md)
-
-```bash
-flagsmith flag disable payments_v2 --json --jq '{f:.feature,e:.enabled}'
-flagsmith flag update pricing_billing_default --weight annual_first=100 --json
 ```
 
 ## Experiments
@@ -66,15 +70,15 @@ The experiment endpoints are not CLI verbs yet, so go through the API endpoint
 the CLI exposes:
 
 ```bash
-flagsmith api /environments/$ENV/experiments/ \
+flagsmith api /api/v1/environments/$ENV/experiments/ \
   --jq '[.results[] | {id,name,status}]'
 
-flagsmith api /environments/$ENV/experiments/$ID/results/ \
+flagsmith api /api/v1/environments/$ENV/experiments/$ID/results/ \
   --jq '.results.payload.metrics[0].variants'
 ```
 
 Or use `trial readout`, which does the same read and computes the decision in
-one call — cheaper than three `flagsmith api` round trips.
+one call — and is far cheaper than three `flagsmith api` round trips.
 
 ## Rules of thumb
 
@@ -83,8 +87,8 @@ one call — cheaper than three `flagsmith api` round trips.
 | "which flags exist" | `flag list --json --jq '[.[] | .feature]'` |
 | "what does user X see" | `eval --identity X --json --jq '{f,v,r}'` |
 | "is this on" | `eval <flag> --test` |
-| "what did the experiment do" | `trial readout --json` |
-| "any endpoint" | `flagsmith api <path> --jq '…'` |
+| "what did the experiment do" | `trial promote --check --json` |
+| "any endpoint" | `flagsmith api /api/v1/<path> --jq '…'` |
 
 Always pass `--jq` on reads. It implies `--json` and cuts the payload to the
 fields you named.

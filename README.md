@@ -2,6 +2,8 @@
 
 **Toggle Wars · WeMakeDevs × Flagsmith, November 2026**
 
+[![checks](https://github.com/shreepalgoyal/trial-flagsmith-experimentation/actions/workflows/checks.yml/badge.svg)](https://github.com/shreepalgoyal/trial-flagsmith-experimentation/actions/workflows/checks.yml)
+
 Trial turns an A/B test into a file you can review, run and re-run. It wraps
 Flagsmith Experimentation with a validation step that catches the failures the
 platform documents as *silent*, an approval gate before anything changes who
@@ -55,7 +57,10 @@ $ trial plan experiments/pricing-billing-default.yaml
 Requirements: Docker (4 GB), Node.js 22.6+, and optionally the Flagsmith CLI.
 
 ```bash
-git clone <repo> && cd trial-flagsmith-experimentation
+git clone https://github.com/shreepalgoyal/trial-flagsmith-experimentation
+cd trial-flagsmith-experimentation
+export PATH="$PWD/bin:$PATH"    # so `trial …` works without a global install
+
 make up          # installs deps, starts Flagsmith, bootstraps, seeds, verifies
 ```
 
@@ -73,6 +78,7 @@ Then:
 ```bash
 make demo        # the pricing page on http://localhost:5173
 make readout     # current results with lift, credible interval and win chance
+make test        # 32 unit tests over validation, inference and the gate
 ```
 
 | | |
@@ -106,6 +112,12 @@ to call it one.
 
 Bucketing is deterministic on the visitor id, so the pricing table does not
 flicker between page loads — the visitor id is created once and kept.
+
+A second, ordinary flag sits alongside the experiment: `pricing_hero` is remote
+config, a JSON value holding the eyebrow, headline and subheading. Changing it
+in Flagsmith changes the page on reload with no deploy. It is deliberately
+*not* an experiment — it shows the flags doing everyday work, which is most of
+what a flags platform is for.
 
 ![Control: monthly default](docs/screenshots/02-variant-control-monthly.jpeg)
 ![Treatment: annual-first default](docs/screenshots/03-variant-annual-first.jpeg)
@@ -250,6 +262,9 @@ make clean     # stop, delete volumes and local config
 confirm their instance is wired correctly, and it prints the fix for whatever
 fails.
 
+**Moving it onto your own app** is five steps — see
+[`docs/adapting.md`](docs/adapting.md).
+
 | Check | Passes when |
 | - | - |
 | experimentation enabled | `/version/` reports `experimentation_enabled: true` |
@@ -280,20 +295,18 @@ skills/flagsmith-experiment-lifecycle/
 It wraps the official `flagsmith` CLI rather than reimplementing CRUD. Reads are
 always trimmed, and the saving is measured rather than estimated:
 
-| | full JSON | trimmed | saved |
+| | full | trimmed | saved |
 | - | - | - | - |
-| `flag list` (9 flags) | 632 tok | 108 tok | **83%** |
+| `flag list` (10 flags) | 759 tok | 167 tok | **78%** |
 | `flag get` (one flag) | 100 tok | 14 tok | **86%** |
-| both reads, one run | 732 tok | 122 tok | **83%** |
+| **whole inspection run** | **2,908 tok** | **283 tok** | **90%** |
+
+The last row is the number that matters: inspecting a live experiment — flag
+inventory, results, and protocol-vs-live drift — costs an agent **283 tokens**
+through the skill instead of **2,908** through full API dumps.
 
 ```bash
-flagsmith flag list --json
-flagsmith flag list --json --jq '[.[]|{f:.feature,e:.enabled,v:.value}]'
-```
-
-Token counts are recorded on every run so the benchmark is reproducible:
-
-```bash
+python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py workflow
 python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
 ```
 
@@ -319,6 +332,7 @@ Flagsmith CLI · Flagsmith API · Self-hosted Flagsmith.
 ```
 experiments/
   pricing-billing-default.yaml     the experiment, as a reviewed file
+bin/trial                          runs the CLI from a checkout
 tooling/src/
   cli.ts                           plan · apply · enroll · simulate · readout · promote
   protocol.ts                      parsing, validation, code scan
@@ -328,23 +342,30 @@ tooling/src/
   audit.ts                         append-only decision trail
   approval.ts                      the gate between a plan and a write
   simulate.ts                      synthetic traffic through the real SDK
+tooling/test/
+  lifecycle.test.ts                32 tests over the logic that decides what ships
 scripts/
   bootstrap.ts                     idempotent instance setup
   verify.ts                        end-to-end proof
 demo-app/                          the pricing page under test
+docs/
+  adapting.md                      move Trial onto your own app in five steps
+  screenshots/                     the recorded results
 skills/                            the Agent Skills package
+.github/workflows/checks.yml       tests, skill lint, instrumentation lint
 ```
 
 ## Commands
 
 | Command | Does |
 | - | - |
-| `trial plan` | validate, scan code, diff against live |
+| `trial plan` | validate, scan code, diff against live (`--json` for CI) |
 | `trial apply` | create flag, variants, metrics, experiment |
 | `trial enroll` | start traffic, lock the flag |
 | `trial simulate` | synthetic or live traffic |
 | `trial readout` | lift, credible interval, win probability, decision |
 | `trial promote` | ship the winner if the gate passes |
+| `trial promote --check` | read-only gate: exit 0 promotable, 1 not. Writes nothing |
 | `trial rollback` | restore control to 100% |
 | `trial abort` | pause the experiment |
 | `trial status` | flags and experiments |

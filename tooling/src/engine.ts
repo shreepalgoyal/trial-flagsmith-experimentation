@@ -31,26 +31,42 @@ export function slug(protocol: Protocol): string {
   return protocol.name;
 }
 
-export function lockFile(config: Config, protocol: Protocol): string {
-  return path.join(config.root, "experiments", ".locks", `${slug(protocol)}.json`);
+/**
+ * Locks are per environment. A protocol is meant to be run in Development and
+ * then Production, and a single lock file would have the second environment
+ * silently overwriting the first one's state.
+ */
+export function lockFile(config: Config, protocol: Protocol, envKey: string): string {
+  const scope = envKey.slice(0, 8);
+  return path.join(config.root, "experiments", ".locks", `${slug(protocol)}.${scope}.json`);
 }
 
 export function hashProtocol(protocol: Protocol): string {
   return createHash("sha256").update(JSON.stringify(protocol)).digest("hex");
 }
 
-export function readLock(config: Config, protocol: Protocol): Json | null {
-  const file = lockFile(config, protocol);
+export function readLock(config: Config, protocol: Protocol, envKey: string): Json | null {
+  const file = lockFile(config, protocol, envKey);
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
 }
 
-export function writeLock(config: Config, protocol: Protocol, extra: Json): void {
-  const file = lockFile(config, protocol);
+export function writeLock(
+  config: Config,
+  protocol: Protocol,
+  envKey: string,
+  extra: Json,
+): void {
+  const file = lockFile(config, protocol, envKey);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(
     file,
     `${JSON.stringify(
-      { protocol: hashProtocol(protocol), appliedAt: new Date().toISOString(), ...extra },
+      {
+        protocol: hashProtocol(protocol),
+        environment: config.environment ?? null,
+        appliedAt: new Date().toISOString(),
+        ...extra,
+      },
       null,
       2,
     )}\n`,
