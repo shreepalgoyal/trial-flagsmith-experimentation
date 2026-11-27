@@ -21,8 +21,7 @@ jobs:
       - name: Typecheck and build the demo app
         run: |
           npm --prefix demo-app install --silent
-          cd demo-app && npx tsc --noEmit
-          npm --prefix demo-app run build
+          (cd demo-app && npx tsc --noEmit && npm run build)
 
   instrumentation:
     name: skill and protocol

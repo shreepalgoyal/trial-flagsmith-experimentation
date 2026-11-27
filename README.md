@@ -149,8 +149,8 @@ $ trial readout
 ```
 $ trial promote --check
   not promotable  pricing-billing-default
-    · guardrail billing_switched_away rose 2.01% vs 0.00% on control
-    win 99.0%  lift +30.2%
+    · guardrail billing_switched_away rose 3.10% vs 0.00% on control
+    win 97.5%  lift +31.2%
 $ echo $?
 1
 ```
@@ -240,28 +240,27 @@ what a flags platform is for.
 
 ### Result
 
-24,000 identities, split 12,049 / 11,951 — a 50.0 / 50.0 split, which the SRM
+24,001 identities, split 12,001 / 12,000 — a 50.0 / 50.0 split, which the SRM
 check confirms.
 
 | | |
 | - | - |
-| Control | 4.47% checkout starts |
-| Annual-first | 5.11% checkout starts |
-| Lift | **+14.5%** |
-| 95% credible interval | +1.6% … +27.4% (excludes zero) |
-| Chance to win | **98.6%** at decision time, 99% on the dashboard |
-| Guardrail | clear (0.00% → 0.18%, under the 0.5pp threshold) |
+| Control | 4.36% checkout starts |
+| Annual-first | 5.23% checkout starts |
+| Lift | **+20.1%** |
+| 95% credible interval | +6.5% … +33.7% (excludes zero) |
+| Chance to win | **99.8%** at decision time, 99% on the dashboard |
+| Guardrail | clear (0.00% → 0.15%, under the 0.5pp threshold) |
 | Verdict | **ship annual_first** |
 
-The declared ground truth was +18%, and the readout recovered +14.5% — the
+The declared ground truth was +18%, and the readout recovered +20.1% — the
 estimate lands inside its own credible interval, which is the check that the
 pipeline from SDK to warehouse to Bayes is intact. Flagsmith's own dashboard
-agreed independently: *"99% Winner Probability Confirmed — annual_first is
-outperforming Control by +14.5%."*
+agreed independently: *"99% Winner Probability Confirmed."*
 
-The first readout on this traffic was **not** conclusive (90.2%, below the 95%
-gate) and the tool refused three times before the extra traffic landed. The
-refusals are in `audit.jsonl`; they are the point.
+An earlier run of the same protocol was **not** conclusive at 90.2%, below the
+95% gate, and the tool refused three times before the extra traffic landed. The
+refusals are in `docs/evidence/audit-sample.jsonl`; they are the point.
 
 ![Flagsmith results page with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
 ![Analysis table with exposures, rates, delta and credible interval](docs/screenshots/02-results-analysis.jpeg)
