@@ -439,18 +439,65 @@ python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
 
 ---
 
-## What the judges asked for
+## Against the scorecard
 
-| Question | Answer |
+| Criterion | Evidence |
 | - | - |
-| Does it solve a real problem? | Silent experiment failure. Five documented causes, each now a build-time error. The linter is the part a team would adopt on Monday. |
-| Was Flagsmith used meaningfully? | Multivariate flag with keyed variations, occurrence + sum + guardrail metrics over real events, deterministic bucketing, rollout control, the engine's Bayesian readout via API, and a winner shipped by re-weighting the same flag. |
-| Does it work? | `make verify` is the proof, and the committed results show a real readout from a real instance. |
-| Is the demo clear? | Four beats, one per track, signposted on screen for the whole three minutes. |
+| **Use of Flagsmith** | A multivariate flag with a keyed variation drives what price each visitor sees; three metrics over real events; a guardrail; deterministic bucketing; the experiment completed and the winner rolled out through Flagsmith's own `rollout_decision`; a second flag serving remote config; the CLI, the Management API and `flagsmith api`; self-hosted with experimentation enabled |
+| **Impact** | Five documented silent failures, each caught before traffic, provable with `make prove`; a decision gate that refuses; a GitHub Action so a pipeline can gate on the decision |
+| **Creativity** | The refusal. An agent that declines to ship a 97.5%-chance winner because a guardrail moved is not a pattern you see in flag tooling |
+| **Demo video** | `docs/video-script.md` — eight beats, every command read-only so a take cannot break |
+
+## Against each track's checklist
+
+Judges score against these bullets, so here is each one answered.
+
+**Track 01 · Test Something Real**
+
+| Bullet | Where |
+| - | - |
+| One experiment done well beats many features | Exactly one protocol drives everything; no second experiment |
+| A clear hypothesis to test | `experiments/pricing-billing-default.yaml`, written before any data |
+| Versions behind a flag | `pricing_billing_default`: control `monthly`, variant `annual_first` (keyed) |
+| A metric from real events | `checkout_started`, occurrence, from `trackEvent` — 24,001 exposures, 12,001 / 12,000 |
+| Results you can explain | +20.1%, interval +6.5 … +33.7, 99.8% chance to win, guardrail clear |
+
+**Track 02 · AI Agents and Feature Flags**
+
+| Bullet | Where |
+| - | - |
+| Flagsmith CLI, API or MCP | The CLI for flag state and `eval`; the Management API for experimentation; `flagsmith api` for anything without a verb |
+| Saves real time | A protocol check takes **80ms**; the failure it prevents surfaces in days. Five failure modes caught before traffic in `make prove` |
+| A human approves changes | Three gates, an `audit.jsonl` recording who approved what, and `promote --check` which writes nothing and answers with an exit code |
+| Clear output | `trial readout` and `trial promote --check`, both shown verbatim above |
+
+**Track 03 · Build on Open Source Flagsmith**
+
+| Bullet | Where |
+| - | - |
+| Self-hosted Flagsmith | `docker-compose.yml`: `EXPERIMENTATION_ENABLED`, `USE_POSTGRES_FOR_ANALYTICS`, `WAREHOUSE_CREDENTIALS_SECRET` |
+| Integrations and plugins | `action.yml` — a composite GitHub Action that lints protocols on a PR and gates a release on the decision (`docs/ci.md`) |
+| Developer tools | `trial` CLI, 32 tests, `make verify`, `lint_setup.py`, a zero-dependency YAML reader |
+| Easy for others to reuse | `make up` is one command and idempotent; `docs/adapting.md` is five steps; `make verify` prints the fix for whatever is wrong |
+
+**Track 04 · Flagsmith Agent Skills**
+
+| Bullet | Where |
+| - | - |
+| Completes the whole job | `skills/flagsmith-experiment-lifecycle/` — audit or run, from hypothesis to shipped winner |
+| Token efficiency | **90% less** than raw API dumps (2,908 → 283), measured by `scripts/token_log.py workflow` |
+| Creative use of the CLI | `--jq` trimming, `api /api/v1/…`, `eval --test` for pipeline gating, `config --json`, `flag update`, `feature create` |
+| Safety around production changes | A stated autonomy split, a refusal contract that forbids retrying with a lower bar, per-environment locks, and an exit-code table |
 
 **Flagsmith surfaces used:** Feature flags · Experimentation · Segments (the
-experiment's rollout segment) · Remote config (flag values drive the UI) ·
-Flagsmith CLI · Flagsmith API · Self-hosted Flagsmith.
+experiment's rollout segment) · Remote config (`pricing_hero`) · Flagsmith CLI ·
+Flagsmith API · Self-hosted Flagsmith.
+
+> One note on the guardrail: its control arm recorded no switch-aways in this
+> traffic, so a relative comparison against zero would be meaningless. The tool
+> therefore requires both a proportional *and* a half-point absolute rise before
+> calling a guardrail regressed — which is why 0.15% against 0.00% reads as
+> clear rather than as a 100% increase.
 
 ---
 
