@@ -106,6 +106,38 @@ manage flag *state*. Trial manages an experiment's *statistical validity*: is
 this recording anything, is the split healthy, is the effect real, and may we
 ship it.
 
+### What it looks like
+
+```
+$ trial readout
+  trial · readout  pricing-billing-default  ◼ completed
+  enrolled  24,000   control 12,000   annual_first 12,000
+
+  role   metric                 control  variant    lift       95% CI     win
+  ─────  ─────────────────────  ───────  ───────  ──────  ───────────  ──────
+  goal   checkout_started         4.36%    5.23%  +20.1%  6.5 … 33.7%   99.8%
+  guard  billing_switched_away    0.00%    0.15%       —            —   clear
+
+  ╭───────────────────────────────────────╮
+  │ recommendation ───────────────────── │
+  │ SHIP  annual_first beats control      │
+  │ chance to win 99.8% · lift +20.1%     │
+  ╰───────────────────────────────────────╯
+```
+
+```
+$ trial promote --check
+  not promotable  pricing-billing-default
+    · guardrail billing_switched_away rose 2.01% vs 0.00% on control
+    win 99.0%  lift +30.2%
+$ echo $?
+1
+```
+
+Note the second one: **99% chance to win, and it still refuses.** The guardrail
+moved, so the gate stays shut. That is the whole argument for the project in
+one output.
+
 ---
 
 ## Quick start
