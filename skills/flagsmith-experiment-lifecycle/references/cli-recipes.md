@@ -56,12 +56,25 @@ Exits non-zero when the flag is off — no JSON parsing needed.
 Use this when a command does not exist yet. It still respects the CLI's auth,
 including OIDC in CI.
 
-The path includes `/api/v1/`. Without it the CLI requests the SPA and returns
-an HTML page, which looks like data and is not.
+Two rules, both learned by hitting them:
+
+1. **The path includes `/api/v1/`.** Without it the CLI requests the SPA and
+   returns an HTML page, which looks like data and is not.
+2. **Address the environment by its key, not its numeric id.** The numeric id
+   returns `403` for a credential that is otherwise admin.
 
 ```bash
-flagsmith api /api/v1/environments/$ENV/experiments/ \
+ENV_KEY=$FLAGSMITH_ENVIRONMENT_KEY
+
+flagsmith api /api/v1/environments/$ENV_KEY/experiments/ \
   --jq '{count, running: .status_counts.running}'
+```
+
+To find the keys and ids in a project:
+
+```bash
+flagsmith api /api/v1/environments/?project=1 \
+  --jq '[.results[] | {id, name, key:.api_key}]'
 ```
 
 ## Experiments
@@ -70,15 +83,15 @@ The experiment endpoints are not CLI verbs yet, so go through the API endpoint
 the CLI exposes:
 
 ```bash
-flagsmith api /api/v1/environments/$ENV/experiments/ \
+flagsmith api /api/v1/environments/$ENV_KEY/experiments/ \
   --jq '[.results[] | {id,name,status}]'
 
-flagsmith api /api/v1/environments/$ENV/experiments/$ID/results/ \
+flagsmith api /api/v1/environments/$ENV_KEY/experiments/$ID/results/ \
   --jq '.results.payload.metrics[0].variants'
 ```
 
-Or use `trial readout`, which does the same read and computes the decision in
-one call — and is far cheaper than three `flagsmith api` round trips.
+Or use `trial promote --check --json`, which does the same read, decides, and
+prints about 300 characters instead of the full payload.
 
 ## Rules of thumb
 

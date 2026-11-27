@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdirSync, existsSync, readFileSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { createApi } from "./api.ts";
@@ -75,6 +75,68 @@ function showFindings(all: Finding[]): { errors: number; warnings: number } {
   return { errors, warnings };
 }
 
+/**
+ * On a clean run, say what was actually checked. "clean" on its own is
+ * indistinguishable from "nothing ran", which is the ambiguity that makes
+ * people stop trusting a linter.
+ */
+function showChecks(protocol: Protocol, root: string, findings: Finding[]): void {
+  if (findings.some((f) => f.level === "error")) return;
+
+  const paths = protocol.code?.paths ?? [];
+  const scanned = paths.length
+    ? countSourceFiles(
+        paths.map((p) => path.resolve(root, p)),
+      )
+    : 0;
+
+  const events = metricsOf(protocol).map((m) => m.event);
+  const unique = [...new Set(events)];
+
+  const parts = [
+    `${protocol.flag.variants.length} variant${protocol.flag.variants.length === 1 ? "" : "s"} keyed`,
+    scanned > 0 ? `${scanned} source files scanned` : "no code scan configured",
+    `flag read found`,
+    `${unique.length} event${unique.length === 1 ? "" : "s"} emitted`,
+    protocol.guardrails?.length ? "guardrail set" : "no guardrail",
+  ];
+
+  console.log(`  ${ui.c.green("✓")} ${ui.c.dim(parts.join(" · "))}`);
+}
+
+function countSourceFiles(roots: string[]): number {
+  let total = 0;
+  const walk = (dir: string, depth = 0): void => {
+    if (depth > 8) return;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (["node_modules", "dist", "build", ".git", ".next"].includes(entry)) continue;
+      const full = path.join(dir, entry);
+      try {
+        const stat = statSync(full);
+        if (stat.isDirectory()) walk(full, depth + 1);
+        else if (/\.(ts|tsx|js|jsx|py|go|rb|java|kt|swift|dart|php|html)$/.test(entry)) total++;
+      } catch {
+        /* ignore unreadable entries */
+      }
+    }
+  };
+  for (const root of roots) {
+    try {
+      if (statSync(root).isDirectory()) walk(root);
+      else total++;
+    } catch {
+      /* path missing, already reported by scanCode */
+    }
+  }
+  return total;
+}
+
 function showPlan(changes: Change[]): void {
   for (const change of changes) ui.changeLine(change.kind, change.resource, change.name, change.detail);
 }
@@ -116,6 +178,7 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
       : showFindings(findings);
     errors += counts.errors;
     warnings += counts.warnings;
+    if (!quiet) showChecks(protocol, config.root, findings);
 
     const lock = readLock(config, protocol, envKey);
     if (lock && (lock.status === "promoted" || lock.status === "completed")) {
@@ -881,7 +944,7 @@ async function cmdStatus(config: Config): Promise<number> {
     ...parseEnvFilePublic(path.join(config.root, "flagsmith.env")),
   };
 
-  const result = spawnSync("flagsmith", ["flag", "list", "--json"], {
+  const result = spawnSync("flagsmith", ["flag", "list", "--json", "--environment", envKey], {
     cwd: config.root,
     env: cliEnv,
     encoding: "utf8",

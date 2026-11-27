@@ -35,17 +35,60 @@ Skip it for plain feature toggles — `flagsmith flag enable` is enough there.
 5. **Keep output small.** Use `--json --jq` on every read. See
    `references/cli-recipes.md`.
 
-## Workflow
+## Which job is this?
+
+Two different jobs get confused, and confusing them is how an agent starts
+traffic nobody asked for.
+
+| The question | Do this | Writes? |
+| - | - | - |
+| "Which variant won?" / "Is this recording anything?" / "Can we ship?" | **audit** — the read-only path below | no |
+| "Set up an A/B test for X" / "Roll the winner out" | **run** — the full workflow | yes, at gates |
+
+## Audit an existing experiment (read-only)
+
+```bash
+trial status                                   # flags in the bound environment
+trial promote --check --json                   # the decision, as JSON
+trial readout                                  # detail when --check is not enough
+```
+
+`promote --check` writes nothing and prompts for nothing. It reports through
+its **exit code**: `0` means promotable, `1` means not. A non-zero exit is a
+verdict, not a command failure — read the `reasons` array.
+
+Everything below is the write path. Only take it when the operator asked for it.
+
+## Bind the environment first
+
+Every command acts on one environment. Pick it before anything else, or you
+will read Production while believing you are in Development.
+
+```bash
+# this is the client-side SDK key, not the numeric id
+export TRIAL_ENVIRONMENT_KEY=<environment key>
+export TRIAL_ENV=Development          # label only, for the header
+```
+
+Resolution order: `TRIAL_ENVIRONMENT_KEY`, then `environmentKey` in
+`trial.config.json`. `trial status`, `plan`, `apply`, `enroll`, `readout`,
+`promote` and `rollback` all honour it.
+
+Locks are per environment, so the same protocol can run in Development and
+Production without one overwriting the other.
 
 ### 1. Establish state
 
-Read what exists before proposing anything. Three cheap calls:
+Read what exists before proposing anything.
 
 ```bash
 flagsmith config --json --jq '{p:.project.value,e:.environment.value}'
 flagsmith flag list --json --jq '[.[] | {f:.feature,e:.enabled,v:.value}]'
 trial status
 ```
+
+`trial status` prints a human table on purpose — it is the one step where a
+person reads along with you. Everything else uses `--json`.
 
 Do not list every flag in full JSON. The trimmed form is ~78% smaller on a
 ten-flag project, and ~90% smaller for a whole inspection run.
@@ -92,9 +135,16 @@ a week:
 trial plan experiments/pricing-billing-default.yaml
 ```
 
-`plan` checks the flag is read in code, every metric event is actually emitted,
-variations are keyed, allocations leave room for control, and a guardrail
-exists. It exits non-zero on errors.
+A clean run lists what it actually checked, so "clean" never means "nothing
+ran":
+
+```
+✓ 1 variant keyed · 3 source files scanned · flag read found · 2 events emitted · guardrail set
+```
+
+`plan` with no file argument behaves the same but validates every protocol in
+`experiments/`, and additionally diffs each against the live environment. Use a
+file when you want one experiment checked; use no argument before `apply`.
 
 ### 3. Create it (approval gate)
 
@@ -167,6 +217,21 @@ goal   checkout_started   4.15% → 4.92%   +18.6%   95% CI 3.1 … 35.9   win 9
 guard  billing_switched_away  0.9% → 1.1%  (within tolerance)
 verdict: SHIP annual_first
 ```
+
+## Exit codes
+
+An agent that reads exit codes wrong will either retry a refusal or ignore a
+failure.
+
+| Command | 0 | 1 |
+| - | - | - |
+| `plan` | valid, nothing blocking | validation or instrumentation error |
+| `promote --check` | promotable | not promotable (read `reasons`) |
+| `apply` / `enroll` / `promote` / `rollback` | applied, or declined by the operator | refused, invalid, or approval unavailable |
+| `readout` | results present | no results yet |
+
+`promote --check` returning 1 is a **verdict**, not a fault. Do not retry it;
+report the reasons.
 
 ## Progressive disclosure
 

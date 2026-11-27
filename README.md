@@ -2,7 +2,9 @@
 
 **Toggle Wars · WeMakeDevs × Flagsmith, November 2026**
 
-[![checks](https://github.com/shreepalgoyal/trial-flagsmith-experimentation/actions/workflows/checks.yml/badge.svg)](https://github.com/shreepalgoyal/trial-flagsmith-experimentation/actions/workflows/checks.yml)
+```bash
+make test    # 32 unit tests, typecheck, instrumentation lint
+```
 
 Trial turns an A/B test into a file you can review, run and re-run. It wraps
 Flagsmith Experimentation with a validation step that catches the failures the
