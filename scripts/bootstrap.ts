@@ -241,6 +241,86 @@ async function main() {
     );
   });
 
+  // A plausible flag inventory for the project. Two jobs: the dashboard looks
+  // like a real product when a judge browses it, and the token benchmark has a
+  // representative number of flags to measure against on a fresh instance.
+  const DEMO_FLAGS: Array<{
+    name: string;
+    description: string;
+    enabled: boolean;
+    value: string | null;
+  }> = [
+    {
+      name: "onboarding_quiz_v2",
+      description: "Ask three questions before the first dashboard.",
+      enabled: true,
+      value: "quiz",
+    },
+    {
+      name: "dashboard_sample_data",
+      description: "Pre-fill a new workspace with sample charts.",
+      enabled: false,
+      value: null,
+    },
+    {
+      name: "exports_csv_beta",
+      description: "Download any chart as CSV.",
+      enabled: true,
+      value: "on",
+    },
+    {
+      name: "dark_mode_default",
+      description: "Open the app in dark mode for new accounts.",
+      enabled: true,
+      value: "dark",
+    },
+    {
+      name: "checkout_paypal_button",
+      description: "Show PayPal next to card at checkout.",
+      enabled: false,
+      value: null,
+    },
+    {
+      name: "slack_digest_weekly",
+      description: "Monday summary posted to a Slack channel.",
+      enabled: false,
+      value: null,
+    },
+    {
+      name: "sso_google_workspace",
+      description: "Google Workspace single sign-on for enterprise plans.",
+      enabled: false,
+      value: null,
+    },
+    {
+      name: "warehouse_sync_v2",
+      description: "Nightly sync to a customer warehouse.",
+      enabled: false,
+      value: null,
+    },
+  ];
+
+  await step("seed the project's other flags", async () => {
+    const existing = asList(
+      await api(`/projects/${project.id}/features/?page_size=200`, { token }),
+    );
+    const present = new Set(existing.map((f: any) => f.name));
+    for (const flag of DEMO_FLAGS) {
+      if (present.has(flag.name)) continue;
+      await api(`/projects/${project.id}/features/`, {
+        method: "POST",
+        token,
+        body: {
+          name: flag.name,
+          type: "STANDARD",
+          description: flag.description,
+          default_enabled: flag.enabled,
+          initial_value: flag.value,
+        },
+      });
+    }
+  });
+
   // Bind the official Flagsmith CLI so `flagsmith flag list` works with no setup.
   await step("bind the flagsmith CLI", async () => {
     writeFileSync(

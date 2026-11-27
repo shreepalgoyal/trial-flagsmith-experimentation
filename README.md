@@ -420,16 +420,16 @@ always trimmed, and the saving is measured rather than estimated:
 
 | | full | trimmed | saved |
 | - | - | - | - |
-| `flag list` (10 flags) | 759 tok | 167 tok | **78%** |
+| `flag list` (10 flags) | 780 tok | 168 tok | **78%** |
 | `flag get` (one flag) | 100 tok | 14 tok | **86%** |
-| **whole inspection run** | **2,908 tok** | **283 tok** | **90%** |
+| **whole inspection run** | **3,282 tok** | **284 tok** | **91%** |
 
 The last row is the number that matters: inspecting a live experiment — flag
-inventory, results, and protocol-vs-live drift — costs an agent **283 tokens**
-through the skill instead of **2,908** through full API dumps.
+inventory, results, and protocol-vs-live drift — costs an agent **284 tokens**
+through the skill instead of **3,282** through full API dumps.
 
 The whole picture for an agent: `SKILL.md` is ~2,160 tokens to load once, then
-an audit costs ~283 more. The reference files stay on disk until a step needs
+an audit costs ~284 more. The reference files stay on disk until a step needs
 them, which is what progressive disclosure buys.
 
 ```bash
@@ -446,7 +446,7 @@ python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
 | **Use of Flagsmith** | A multivariate flag with a keyed variation drives what price each visitor sees; three metrics over real events; a guardrail; deterministic bucketing; the experiment completed and the winner rolled out through Flagsmith's own `rollout_decision`; a second flag serving remote config; the CLI, the Management API and `flagsmith api`; self-hosted with experimentation enabled |
 | **Impact** | Five documented silent failures, each caught before traffic, provable with `make prove`; a decision gate that refuses; a GitHub Action so a pipeline can gate on the decision |
 | **Creativity** | The refusal. An agent that declines to ship a 97.5%-chance winner because a guardrail moved is not a pattern you see in flag tooling |
-| **Demo video** | `docs/video-script.md` — eight beats, every command read-only so a take cannot break |
+| **Demo video** | Eight beats in under three minutes, opened on a refusal, every command read-only so a take cannot break |
 
 ## Against each track's checklist
 
@@ -485,7 +485,7 @@ Judges score against these bullets, so here is each one answered.
 | Bullet | Where |
 | - | - |
 | Completes the whole job | `skills/flagsmith-experiment-lifecycle/` — audit or run, from hypothesis to shipped winner |
-| Token efficiency | **90% less** than raw API dumps (2,908 → 283), measured by `scripts/token_log.py workflow` |
+| Token efficiency | **91% less** than raw API dumps (3,282 → 284), measured by `scripts/token_log.py workflow` |
 | Creative use of the CLI | `--jq` trimming, `api /api/v1/…`, `eval --test` for pipeline gating, `config --json`, `flag update`, `feature create` |
 | Safety around production changes | A stated autonomy split, a refusal contract that forbids retrying with a lower bar, per-environment locks, and an exit-code table |
 
@@ -526,7 +526,6 @@ docs/
   adapting.md                      move Trial onto your own app in five steps
   ci.md                            the GitHub Action and pipeline gating
   silent-failures.md               the five documented failures, each caught
-  video-script.md                  the three-minute walkthrough, beat by beat
   flow.svg                         the lifecycle diagram above
   evidence/audit-sample.jsonl      the decision trail from the run in this README
   screenshots/                     the recorded results

@@ -1068,11 +1068,15 @@ async function main() {
       process.exit(await cmdAbort(config, oneProtocol(config, positional), flags));
     case "status":
       process.exit(await cmdStatus(config));
+    case "--version":
+    case "-v":
+      console.log("trial 0.1.0");
+      process.exit(0);
     case undefined:
     case "help":
     case "--help":
       console.log(`
-  ${ui.c.bold("trial")}  ${ui.c.dim("experiment protocols as code for Flagsmith")}
+  ${ui.c.bold("trial")}  ${ui.c.dim("experiment protocols as code for Flagsmith")}  ${ui.c.dim("v0.1.0")}
 
   ${ui.c.dim("lifecycle")}
     trial plan      [file …]   validate, scan the code, diff against the live environment
