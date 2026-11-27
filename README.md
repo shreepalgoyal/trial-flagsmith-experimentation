@@ -13,12 +13,12 @@ human, and refuse to ship a winner the data cannot support.
 | Identities | **24,001**, split 12,001 / 12,000 (a clean 50/50) |
 | Control → variant | 4.36% → 5.23% checkout starts |
 | Lift | **+20.1%**, 95% credible interval **+6.5% … +33.7%** |
-| Chance to win | **99.8%** at decision time — the dashboard rounds it to 100% |
+| Chance to win | **99.8%** at decision time — the dashboard shows it as 99% |
 | Guardrail | clear — no rise in visitors abandoning the default |
 | Verdict | shipped; every identity now resolves `annual` |
 
 These are the numbers `make up` reproduces: the same protocol, the same two
-seeds, the same 24,000 identities.
+seeds, the same traffic.
 
 The tool also refuses, live, when the evidence is not there. The same protocol
 run in a second environment with a guardrail regression stops at **97.5% chance
