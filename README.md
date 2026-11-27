@@ -17,8 +17,10 @@ human, and refuse to ship a winner the data cannot support.
 | Guardrail | clear — no rise in visitors abandoning the default |
 | Verdict | shipped; every identity now resolves `annual` |
 
-These are the numbers `make up` reproduces: the same protocol, the same two
-seeds, the same traffic.
+These are the numbers from the run in this repo. `make up` re-runs the same
+protocol with the same seeds and reaches the same conclusion; the last digits
+move a little between installs, because Flagsmith's bucket key includes
+identifiers that differ per environment.
 
 The tool also refuses, live, when the evidence is not there. The same protocol
 run in a second environment with a guardrail regression stops at **97.5% chance
@@ -53,7 +55,7 @@ It is used in all four tracks:
 | Track | What Trial contributes |
 | - | - |
 | **01 · Test Something Real** | A real experiment on a working pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
-| **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at two explicit approval gates and refusing to promote below 95% confidence |
+| **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at three explicit approval gates and refusing to promote below 95% confidence |
 | **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a **GitHub Action** that lints protocols on every PR and gates releases on the decision |
 | **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
 
@@ -119,7 +121,7 @@ The differences are the four things a dashboard cannot do:
 | - | - | - |
 | Prove the flag and events exist in the code | you click and hope | scans the source in 80ms |
 | Review the experiment before it runs | a form, gone once saved | a file in a pull request |
-| Keep an agent from changing production alone | not its job | two gates, plus a read-only `--check` for CI |
+| Keep an agent from changing production alone | not its job | three gates, plus a read-only `--check` for CI |
 | Refuse a winner | it suggests, you decide | it refuses, and writes down why |
 
 It is not infrastructure-as-code for flags either. The Terraform-style tools
@@ -291,14 +293,17 @@ warehouse. The readout is then asked to recover a number that is known in
 advance. A simulator that declares its own ground truth is a stronger test of
 the statistics engine than "we got some visitors".
 
-Seeds are deterministic, so any run can be reproduced exactly.
+Seeds are deterministic: the same seed replays the same visitors and the same
+conversions, so a run can be re-derived. Bucket assignment still depends on the
+instance, so a fresh install lands on the same conclusion with slightly
+different digits.
 
 ---
 
 ## The agent (Track 02)
 
-The agent never writes without asking. Two gates, and one refusal it cannot
-talk its way out of.
+The agent never writes without asking. Three gates — create, start traffic,
+ship — and one refusal it cannot talk its way out of.
 
 **Gate 1 — creating the experiment.** `trial plan` prints every resource it
 would create, then `trial apply` prompts. `--yes` is explicit approval for
@@ -315,18 +320,25 @@ assuming consent.
   Apply these changes? [y/N]
 ```
 
-**Gate 2 — shipping the winner.** `trial promote` re-reads the live results and
+**Gate 2 — starting traffic.** `trial enroll` prompts again and then locks the
+flag for that environment, so a stray edit cannot re-bucket live visitors
+mid-test.
+
+**Gate 3 — shipping the winner.** `trial promote` re-reads the live results and
 applies a hard gate. Below the threshold it refuses and leaves the experiment
 running:
 
 ```
   trial · promote  pricing-billing-default
   refused — the gate is closed
-    · chance to win 84.8% is below the 95% threshold
-    · 95% credible interval [-20.5%, 65.8%] includes zero
+
+    · guardrail billing_switched_away rose 3.10% vs 0.00% on control
 
   nothing was changed. the experiment keeps running.
 ```
+
+That is the refusal from the run in this repo, not an illustration: the same
+protocol, in an environment where the guardrail moved.
 
 The gate is deliberately not configurable at the command line. It lives in the
 protocol file, so lowering it is a reviewed change to a versioned artefact
@@ -335,9 +347,12 @@ rather than a flag an agent can add when it is in a hurry.
 **Every decision is logged** to `audit.jsonl`:
 
 ```json
-{"ts":"2026-11-27T10:15:02Z","actor":"agent","action":"readout","target":"pricing-billing-default","decision":"refused","reason":"chance to win 0.848 is below 0.95","detail":{"chanceToWin":0.848,"lift":0.226,"exposures":2441}}
-{"ts":"2026-11-27T10:22:41Z","actor":"human","action":"promote","target":"pricing-billing-default","decision":"approved","reason":"operator approved shipping annual_first"}
+{"ts":"2026-11-27T10:25:43.568Z","actor":"agent","action":"readout","target":"pricing-billing-default","decision":"refused","reason":"chance to win 90.2% is below the 95% threshold","detail":{"chanceToWin":0.9024316147662585,"lift":0.10792404930051754,"exposures":14000}}
+{"ts":"2026-11-27T13:00:06.090Z","actor":"human","action":"promote","target":"pricing-billing-default","decision":"approved","reason":"operator approved shipping annual_first","detail":{"winner":"annual_first","lift":0.20086488209050365}}
 ```
+
+The whole trail, from the first refusal to the shipped rollout, is committed at
+[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl).
 
 `actor` records who made the call, which is the difference between an audit
 trail and a log file.
