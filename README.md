@@ -1,16 +1,35 @@
-# Trial — experiment protocols as code for Flagsmith
+# Trial
 
-**Toggle Wars · WeMakeDevs × Flagsmith, November 2026**
+**Experiment protocols as code for Flagsmith.** Write the A/B test as a file,
+validate it against your source before any traffic moves, gate every change on a
+human, and refuse to ship a winner the data cannot support.
+
+*Toggle Wars · WeMakeDevs × Flagsmith, November 2026*
+
+![The Flagsmith results page, with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
+
+| The experiment in this repo, run end to end | |
+| - | - |
+| Identities | **24,000**, split 12,049 / 11,951 (a clean 50/50) |
+| Control → variant | 4.47% → 5.11% checkout starts |
+| Lift | **+14.5%**, 95% credible interval **+1.6% … +27.4%** |
+| Chance to win | **98.6%** at decision time; 99% on the dashboard |
+| Guardrail | clear — no rise in visitors abandoning the default |
+| Verdict | shipped; every identity now resolves `annual` |
+
+The tool refused to promote this experiment **three times at 90.2%** before the
+extra traffic made it conclusive. Those refusals are in `audit.jsonl`; they are
+the point of the project.
 
 ```bash
+make up      # self-hosted Flagsmith + experiment + sample app, one command
 make test    # 32 unit tests, typecheck, instrumentation lint
 ```
 
-Trial turns an A/B test into a file you can review, run and re-run. It wraps
-Flagsmith Experimentation with a validation step that catches the failures the
-platform documents as *silent*, an approval gate before anything changes who
-sees what, and a statistical readout that refuses to recommend a winner it
-cannot defend.
+Trial wraps Flagsmith Experimentation with three things the dashboard does not
+give you: a validation step that catches the failures Flagsmith documents as
+*silent*, an approval gate before anything changes who sees what, and a readout
+that declines to recommend a winner it cannot defend.
 
 It is used in all four tracks:
 
@@ -18,7 +37,7 @@ It is used in all four tracks:
 | - | - |
 | **01 · Test Something Real** | A live experiment on a deployed pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
 | **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at two explicit approval gates and refusing to promote below 95% confidence |
-| **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse, a seeded project and a sample app — reuse it for your own product |
+| **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a **GitHub Action** that lints protocols on every PR and gates releases on the decision |
 | **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
 
 ---
@@ -276,6 +295,11 @@ fails.
 **Moving it onto your own app** is five steps — see
 [`docs/adapting.md`](docs/adapting.md).
 
+**In a pipeline** the same gate runs on every pull request and every release —
+see [`docs/ci.md`](docs/ci.md). `plan` fails a PR whose protocol no longer
+matches the code; `check` fails a release while the experiment is inconclusive.
+Both write nothing.
+
 | Check | Passes when |
 | - | - |
 | experimentation enabled | `/version/` reports `experimentation_enabled: true` |
@@ -365,7 +389,9 @@ scripts/
 demo-app/                          the pricing page under test
 docs/
   adapting.md                      move Trial onto your own app in five steps
+  ci.md                            the GitHub Action and pipeline gating
   screenshots/                     the recorded results
+action.yml                         composite action: plan on PR, check on release
 skills/                            the Agent Skills package
 .github/workflows/checks.yml       tests, skill lint, instrumentation lint
 ```

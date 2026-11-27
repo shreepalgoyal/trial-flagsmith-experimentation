@@ -475,8 +475,7 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol, envKey);
-  if (!lock?.experimentId) throw new Error("run `trial apply` and `trial enroll` first");
+  const lock = await lockFor(api, config, protocol, envKey);
 
   const refresh = await requestRefresh(api, envKey, lock.experimentId);
   if (refresh.refreshed) {
@@ -655,8 +654,7 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol, envKey);
-  if (!lock?.experimentId) throw new Error("nothing to promote; run apply, enroll and readout first");
+  const lock = await lockFor(api, config, protocol, envKey);
 
   const log = audit(config);
 
@@ -802,8 +800,7 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol, envKey);
-  if (!lock?.featureId) throw new Error("nothing to roll back");
+  const lock = await lockFor(api, config, protocol, envKey);
 
   ui.header("trial · rollback", protocol.name);
   console.log(`  ${ui.c.dim("restore")}  control ${protocol.flag.control.value} for 100% of identities\n`);
@@ -889,8 +886,7 @@ async function cmdAbort(config: Config, file: string, flags: Flags): Promise<num
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
-  const lock = readLock(config, protocol, envKey);
-  if (!lock?.experimentId) throw new Error("nothing to abort");
+  const lock = await lockFor(api, config, protocol, envKey);
 
   const approved = await confirm("stop the experiment", {
     yes: Boolean(flags.yes),
@@ -931,6 +927,41 @@ function parseEnvFilePublic(file: string): Record<string, string> {
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * Find the experiment this protocol refers to.
+ *
+ * A lock file is written by `apply`, but CI and a fresh checkout have none, so
+ * fall back to resolving it by name from the live environment. Without this,
+ * `promote --check` could only ever run on a developer's laptop, which would
+ * defeat the point of a pipeline gate.
+ */
+async function lockFor(
+  api: ReturnType<typeof createApi>,
+  config: Config,
+  protocol: Protocol,
+  envKey: string,
+): Promise<Record<string, any>> {
+  const saved = readLock(config, protocol, envKey);
+  if (saved?.experimentId) return saved;
+
+  const experiments = await api.listExperiments(envKey);
+  const match = experiments.find((e: any) => e.name === protocol.name);
+  if (!match) {
+    throw new Error(
+      `no experiment named "${protocol.name}" in this environment — run \`trial apply\` first`,
+    );
+  }
+  const featureId =
+    typeof match.feature === "object" ? match.feature?.id : match.feature;
+
+  return {
+    experimentId: match.id,
+    featureId,
+    status: match.status,
+    resolvedFromEnvironment: true,
+  };
 }
 
 async function cmdStatus(config: Config): Promise<number> {
