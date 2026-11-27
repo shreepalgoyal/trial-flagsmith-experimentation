@@ -416,6 +416,34 @@ async function cmdSimulate(config: Config, file: string, flags: Flags): Promise<
   const prefix = String(flags.prefix ?? `sim${seed}`);
   const concurrency = Number(flags.concurrency ?? 8);
 
+  // `--if-empty` keeps `make up` idempotent: seed traffic on a fresh instance,
+  // and do nothing when the experiment already has data.
+  if (flags["if-empty"]) {
+    const envKey = requireEnv(config);
+    const api = createApi({ apiUrl: config.apiUrl, token: config.token });
+    try {
+      const lock = await lockFor(api, config, protocol, envKey);
+      const existing = await api.call(
+        "GET",
+        `/environments/${envKey}/experiments/${lock.experimentId}/exposures/`,
+      );
+      const points = existing?.exposures?.payload?.timeseries?.points ?? [];
+      const total = points.reduce(
+        (sum: number, point: any) =>
+          sum + Object.values(point.new_identities ?? {}).reduce((a: number, b: any) => a + Number(b), 0),
+        0,
+      );
+      if (total > 0) {
+        console.log(
+          `\n  ${ui.c.dim(`${protocol.name} already has ${ui.num(total)} exposures; skipping`)}\n`,
+        );
+        return 0;
+      }
+    } catch {
+      // No experiment yet, or no results cache: seeding is still the right move.
+    }
+  }
+
   ui.header("trial · simulate", `${ui.num(users)} identities  ${ui.c.dim(mode)}`);
 
   if (mode === "live") {

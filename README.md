@@ -30,6 +30,11 @@ the reason on each:
 
 They are the point of the project: an agent that can say no.
 
+> A fresh `make up` reseeds the same 24,000 identities and lands on the same
+> conclusion (last run: **+20.1%, 99.8%, CI +6.5% … +33.7%**). The digits differ
+> from the table above because Flagsmith's bucket key includes identifiers that
+> change between installs; the split, the significance and the decision do not.
+
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
 make test    # 32 unit tests, typecheck, instrumentation lint

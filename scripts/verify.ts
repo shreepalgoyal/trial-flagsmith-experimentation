@@ -109,20 +109,37 @@ async function main() {
   // 4. events are reaching the warehouse
   if (experimentId) {
     try {
-      const { body } = await json(
-        `${API}/api/v1/environments/${ENV_KEY}/experiments/${experimentId}/exposures/`,
-        KEY,
-      );
-      const points = body?.exposures?.payload?.timeseries?.points ?? [];
-      const total = points.reduce(
-        (sum: number, point: any) =>
-          sum +
-          Object.values(point.new_identities ?? {}).reduce(
-            (a: number, b: any) => a + Number(b),
-            0,
-          ),
-        0,
-      );
+      const readExposures = async () => {
+        const { body } = await json(
+          `${API}/api/v1/environments/${ENV_KEY}/experiments/${experimentId}/exposures/`,
+          KEY,
+        );
+        const points = body?.exposures?.payload?.timeseries?.points ?? [];
+        return points.reduce(
+          (sum: number, point: any) =>
+            sum +
+            Object.values(point.new_identities ?? {}).reduce(
+              (a: number, b: any) => a + Number(b),
+              0,
+            ),
+          0,
+        );
+      };
+
+      let total = await readExposures();
+
+      // Exposures are a computed view. After a fresh seed the events are in the
+      // warehouse but the view has not been built, so ask the engine to compute
+      // it once before deciding the check failed.
+      if (total === 0) {
+        await fetch(
+          `${API}/api/v1/environments/${ENV_KEY}/experiments/${experimentId}/exposures/refresh/`,
+          { method: "POST", headers: { Authorization: `Api-Key ${KEY}`, "Content-Type": "application/json" }, body: "{}" },
+        ).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 6000));
+        total = await readExposures();
+      }
+
       if (total > 0) {
         pass("exposures recorded", `${total} identities`);
       } else {

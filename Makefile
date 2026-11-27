@@ -24,7 +24,7 @@ help:
 
 ## --- stack ---------------------------------------------------------------
 
-up: install stack bootstrap seed verify
+up: install stack bootstrap seed traffic verify
 	@echo ""
 	@echo "  Flagsmith     $(API)"
 	@echo "  dashboard     $(API)  (admin@example.com / TrialDevPassword123!)"
@@ -42,7 +42,7 @@ down:
 
 clean:
 	@$(COMPOSE) down -v
-	@rm -f .env.local flagsmith.json trial.config.json audit.jsonl
+	@rm -f .env.local flagsmith.json trial.config.json audit.jsonl flagsmith.env demo-app/.env.local
 	@rm -rf experiments/.locks
 
 ## --- setup ---------------------------------------------------------------
@@ -60,6 +60,13 @@ seed:
 	@echo "→ seeding the demo experiment"
 	@$(NODE) tooling/src/cli.ts apply --yes
 	@$(NODE) tooling/src/cli.ts enroll --yes
+
+## Seed the demo result the first time only, so a fresh clone opens on a
+## dashboard with the same numbers this README quotes. Deterministic seeds.
+traffic:
+	@echo "→ seeding demo traffic (this takes about a minute the first time)"
+	@$(NODE) tooling/src/cli.ts simulate --users 14000 --seed 42 --base-rate 0.042 --true-lift 0.18 --guardrail-rate 0.002 --if-empty
+	@$(NODE) tooling/src/cli.ts simulate --users 10000 --seed 7 --base-rate 0.042 --true-lift 0.18 --guardrail-rate 0.002 --if-empty
 
 verify:
 	@echo "→ verifying the stack"

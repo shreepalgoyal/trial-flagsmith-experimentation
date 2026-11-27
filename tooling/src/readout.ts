@@ -84,14 +84,24 @@ export async function readout(
   experimentId: number,
 ): Promise<Readout | null> {
   const experiment = await api.getExperiment(envKey, experimentId);
-  const results = await api.call(
-    "GET",
-    `/environments/${envKey}/experiments/${experimentId}/results/`,
-  );
-  const exposurePayload = await api.call(
-    "GET",
-    `/environments/${envKey}/experiments/${experimentId}/exposures/`,
-  );
+
+  // The engine computes asynchronously. On a large seed the first computation
+  // can outlast the caller's patience, so poll rather than report "no results"
+  // about data that is sitting right there.
+  let results: any = null;
+  let exposurePayload: any = null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    results = await api.call(
+      "GET",
+      `/environments/${envKey}/experiments/${experimentId}/results/`,
+    );
+    exposurePayload = await api.call(
+      "GET",
+      `/environments/${envKey}/experiments/${experimentId}/exposures/`,
+    );
+    if (results?.results?.payload?.metrics?.length) break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 
   const payload = results?.results?.payload;
   if (!payload?.metrics?.length) return null;

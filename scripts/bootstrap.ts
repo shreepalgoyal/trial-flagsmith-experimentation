@@ -165,12 +165,29 @@ async function main() {
     env.warehouse = warehouse;
   }
 
-  const envFile = path.join(ROOT, "flagsmith.env");  const existingCliKey = existsSync(envFile)
+  const envFile = path.join(ROOT, "flagsmith.env");
+  const existingCliKey = existsSync(envFile)
     ? readFileSync(envFile, "utf8").match(/FLAGSMITH_API_KEY_localhost_8000="?([^"\n]+)"?/)?.[1]
     : undefined;
 
+  // A key on disk can belong to a database that no longer exists — `down -v`
+  // leaves the file behind unless it was cleaned. Verify before trusting it,
+  // or the next command fails with a 401 that looks like a permissions problem.
+  let reusableKey: string | undefined;
+  if (existingCliKey) {
+    try {
+      const check = await fetch(`${API}/organisations/`, {
+        headers: { Authorization: `Api-Key ${existingCliKey}` },
+      });
+      if (check.ok) reusableKey = existingCliKey;
+    } catch {
+      /* unreachable instance: do not reuse */
+    }
+    if (!reusableKey) console.log(c.dim("  stale API key on disk, minting a new one"));
+  }
+
   const cliKey =
-    existingCliKey ??
+    reusableKey ??
     (await step("mint organisation API key", async () => {
       const key = await api(`/organisations/${org.id}/master-api-keys/`, {
         method: "POST",
