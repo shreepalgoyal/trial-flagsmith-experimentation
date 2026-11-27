@@ -55,10 +55,8 @@ $ trial plan experiments/pricing-billing-default.yaml
 Requirements: Docker (4 GB), Node.js 22.6+, and optionally the Flagsmith CLI.
 
 ```bash
-git clone <repo> && cd trial
-
-make install     # npm install for tooling + demo app
-make up          # start Flagsmith, bootstrap it, seed the experiment, verify
+git clone <repo> && cd trial-flagsmith-experimentation
+make up          # installs deps, starts Flagsmith, bootstraps, seeds, verifies
 ```
 
 `make up` is idempotent and does the whole setup:

@@ -24,7 +24,7 @@ help:
 
 ## --- stack ---------------------------------------------------------------
 
-up: stack bootstrap seed verify
+up: install stack bootstrap seed verify
 	@echo ""
 	@echo "  Flagsmith     $(API)"
 	@echo "  dashboard     $(API)  (admin@example.com / TrialDevPassword123!)"
@@ -46,6 +46,11 @@ clean:
 	@rm -rf experiments/.locks
 
 ## --- setup ---------------------------------------------------------------
+
+install:
+	@echo "→ installing dependencies"
+	@npm --prefix tooling install --silent
+	@npm --prefix demo-app install --silent
 
 bootstrap:
 	@echo "→ bootstrapping org, project, environments, warehouse"
@@ -98,7 +103,3 @@ tokenlog:
 
 lint:
 	@python3 skills/flagsmith-experiment-lifecycle/scripts/lint_setup.py --root .
-
-install:
-	@npm --prefix tooling install
-	@npm --prefix demo-app install

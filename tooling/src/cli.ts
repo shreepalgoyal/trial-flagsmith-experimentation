@@ -242,6 +242,16 @@ async function cmdEnroll(config: Config, file: string, flags: Flags): Promise<nu
 
   if (!lock?.experimentId) throw new Error("run `trial apply` first");
 
+  // Re-running the lifecycle must be safe: an experiment that is already
+  // running or finished is not started again.
+  const current = await api.getExperiment(envKey, lock.experimentId);
+  if (current.status !== "created") {
+    console.log(
+      `\n  ${ui.c.dim(`${protocol.name} is already ${current.status}; nothing to start`)}\n`,
+    );
+    return 0;
+  }
+
   ui.header("trial · enroll", `${protocol.name}  ${ui.c.cyan(`rollout ${protocol.rollout.percentage}%`)}`);
   for (const variant of protocol.flag.variants) {
     console.log(`  ${ui.c.dim("arm")}      ${variant.key}  ${variant.allocation}%  → ${variant.value}`);
