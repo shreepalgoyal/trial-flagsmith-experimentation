@@ -121,8 +121,8 @@ in Flagsmith changes the page on reload with no deploy. It is deliberately
 *not* an experiment — it shows the flags doing everyday work, which is most of
 what a flags platform is for.
 
-![Control: monthly default](docs/screenshots/02-variant-control-monthly.jpeg)
-![Treatment: annual-first default](docs/screenshots/03-variant-annual-first.jpeg)
+![Control: monthly default](docs/screenshots/04-app-control-monthly.jpeg)
+![Treatment: annual-first default](docs/screenshots/05-app-annual-first.jpeg)
 
 ### Result
 
@@ -149,7 +149,9 @@ The first readout on this traffic was **not** conclusive (90.2%, below the 95%
 gate) and the tool refused three times before the extra traffic landed. The
 refusals are in `audit.jsonl`; they are the point.
 
-![Flagsmith results page with the winner banner](docs/screenshots/01-experiment-results.jpeg)
+![Flagsmith results page with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
+![Analysis table with exposures, rates, delta and credible interval](docs/screenshots/02-results-analysis.jpeg)
+![Enrolment split, 50/50](docs/screenshots/03-results-exposures.jpeg)
 
 `promote` then ships it with Flagsmith's own rollout operation —
 `POST experiments/<id>/complete/` with `rollout_decision: variant` — rather than
