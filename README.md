@@ -1,15 +1,37 @@
 # Trial
 
-**Experiment protocols as code for Flagsmith.** Write the A/B test as a file,
-validate it against your source before any traffic moves, gate every change on a
-human, and refuse to ship a winner the data cannot support.
+**Experiment protocols as code for Flagsmith.** A CLI and an Agent Skill: write
+the A/B test as a file, validate it against your source before any traffic moves,
+gate every change on a human, and refuse to ship a winner the data cannot
+support.
 
 **The point is the refusal.** An agent that knows when *not* to ship is worth
 more than one that always finds a reason to.
 
-*Toggle Wars · WeMakeDevs × Flagsmith, November 2026*
+*Toggle Wars · WeMakeDevs × Flagsmith, November 2026* · **[Watch the 3-minute demo](PASTE_VIDEO_LINK)**
 
-![The Flagsmith results page, with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
+Two verdicts, one command, the same protocol file:
+
+```
+$ TRIAL_ENV=Development trial promote --check      # a guardrail moved
+  not promotable  pricing-billing-default
+    · guardrail billing_switched_away rose 3.10% vs 0.00% on control
+    win 97.5%  lift +31.2%
+$ echo $?
+1
+
+$ trial promote --check                            # guardrail clear
+  promotable  pricing-billing-default
+    win 99.8%  lift +20.1%
+$ echo $?
+0
+```
+
+HOLD when a guardrail moved, ship when the evidence holds — and the exit code is
+what a pipeline reads. An earlier run of this protocol was refused three times at
+90.2% before more traffic arrived; that trail is committed at
+[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl). An agent
+that can say no is the point of the project.
 
 | The experiment in this repo, run end to end | |
 | - | - |
@@ -19,6 +41,8 @@ more than one that always finds a reason to.
 | Chance to win | **99.8%** at decision time — the dashboard shows it as 99% |
 | Guardrail | clear — no rise large enough to detect (0.00% → 0.15%) |
 | Verdict | shipped; every identity now resolves `annual` |
+
+![The Flagsmith results page for this run, with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
 
 These are the numbers from the run in this repo. `make up` re-runs the same
 protocol with the same seeds and reaches the same conclusion; the last digits
@@ -33,28 +57,9 @@ The exposures, the events, the warehouse and the Bayesian engine are all real �
 only the visitors are generated. That is what makes the result checkable: the
 readout has to recover a known effect, and it does.
 
-The tool also refuses, live, when the evidence is not there. The same protocol
-run in a second environment with a guardrail regression stops at **97.5% chance
-to win**:
-
-```
-$ trial promote --check
-  not promotable  pricing-billing-default
-    · guardrail billing_switched_away rose 3.10% vs 0.00% on control
-    win 97.5%  lift +31.2%
-    evidence running · as of 2026-11-28T19:49:34.617129Z
-$ echo $?
-1
-```
-
-An earlier run of this protocol was refused three times at 90.2% before more
-traffic arrived; that trail is committed at
-[`docs/evidence/audit-sample.jsonl`](docs/evidence/audit-sample.jsonl). An agent
-that can say no is the point of the project.
-
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
-make test    # 93 unit tests, typecheck, instrumentation lint
+make test    # 109 unit tests, typecheck, instrumentation lint
 ```
 
 Trial wraps Flagsmith Experimentation with three things the dashboard does not
@@ -68,7 +73,7 @@ It is used in all four tracks:
 | - | - |
 | **01 · Test Something Real** | A real experiment on a working pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
 | **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at three explicit approval gates and refusing to promote below 95% confidence |
-| **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a **GitHub Action** that lints protocols on every PR and gates releases on the decision |
+| **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a composite **GitHub Action** that lints protocols on a PR and gates a release on the decision (validated inside this repo's own workflow; not yet run as a third-party `uses:` step) |
 | **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
 
 ---
@@ -224,7 +229,7 @@ Then:
 ```bash
 make demo        # the pricing page on http://localhost:5173
 make readout     # current results with lift, credible interval and win chance
-make test        # 93 unit tests over validation, inference, the gate and every partial failure of the write path
+make test        # 109 unit tests over validation, inference, the gate, the help path and every partial failure of the write path
 ```
 
 | | |
@@ -588,7 +593,7 @@ python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py summary
 | **Use of Flagsmith** | A multivariate flag with a keyed variation drives what price each visitor sees; three metrics over real events; a guardrail; deterministic bucketing; the experiment completed and the winner rolled out through Flagsmith's own `rollout_decision`; a second flag serving remote config; the CLI, the Management API and `flagsmith api`; self-hosted with experimentation enabled |
 | **Impact** | Five documented silent failures, each caught before traffic, provable with `make prove`; a decision gate that refuses; a GitHub Action so a pipeline can gate on the decision |
 | **Creativity** | The refusal. An agent that declines to ship a 97.5%-chance winner because a guardrail moved is not a pattern you see in flag tooling |
-| **Demo video** | Eight beats in under three minutes, opened on a refusal, every command read-only so a take cannot break |
+| **Demo video** | Eight beats in under three minutes, opened on two refusals: a guardrail stops a 97.5% winner, and an approval is refused for a weakened file. The only write on camera is the approval record itself, which is why the human gate is visible |
 
 ## Against each track's checklist
 
@@ -618,8 +623,8 @@ Judges score against these bullets, so here is each one answered.
 | Bullet | Where |
 | - | - |
 | Self-hosted Flagsmith | `docker-compose.yml`: `EXPERIMENTATION_ENABLED`, `USE_POSTGRES_FOR_ANALYTICS`, `WAREHOUSE_CREDENTIALS_SECRET` |
-| Integrations and plugins | `action.yml` — a composite GitHub Action that lints protocols on a PR and gates a release on the decision (`docs/ci.md`) |
-| Developer tools | `trial` CLI, 93 tests, `make verify`, `lint_setup.py` |
+| Integrations and plugins | `action.yml` — a composite GitHub Action that lints protocols on a PR and gates a release on the decision (`docs/ci.md`). It runs in this repo's own `checks.yml`; it has not yet been consumed as a third-party `uses:` step, and that is stated rather than implied |
+| Developer tools | `trial` CLI, 109 tests, `make verify`, `lint_setup.py` |
 | Easy for others to reuse | `make up` is one command and idempotent; `docs/adapting.md` is five steps; `make verify` prints the fix for whatever is wrong |
 
 **Track 04 · Flagsmith Agent Skills**
@@ -675,6 +680,9 @@ tooling/test/
                                    and that `--check <file>` gates the file it was given
   lint-detector.test.ts            3 tests: the instrumentation lint still detects
                                    what it claims to, after narrowing its scope
+  help.test.ts                     16 tests: every spelling of `--help` exits 0 with
+                                   no credentials and sends no request, so asking for
+                                   documentation can never start a run
 scripts/
   bootstrap.ts                     idempotent instance setup
   verify.ts                        end-to-end proof

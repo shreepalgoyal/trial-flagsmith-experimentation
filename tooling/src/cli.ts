@@ -1673,43 +1673,32 @@ async function cmdStatus(config: Config): Promise<number> {
   return 0;
 }
 
-// ---------------------------------------------------------------- main
+const VERSION: string = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8"));
+    return String(pkg.version ?? "unknown");
+  } catch {
+    return "unknown";
+  }
+})();
 
-async function main() {
-  const [command, ...rest] = process.argv.slice(2);
-  const { flags, positional } = parseArgs(rest);
-  const config = loadConfig();
-
-  switch (command) {
-    case "plan":
-      process.exit(await cmdPlan(config, protocols(config, positional), flags));
-    case "apply":
-      process.exit(await cmdApply(config, protocols(config, positional), flags));
-    case "approve":
-      process.exit(await cmdApprove(config, oneProtocol(config, positional), flags));
-    case "enroll":
-      process.exit(await cmdEnroll(config, oneProtocol(config, positional), flags));
-    case "simulate":
-      process.exit(await cmdSimulate(config, oneProtocol(config, positional), flags));
-    case "readout":
-      process.exit(await cmdReadout(config, oneProtocol(config, positional), flags));
-    case "promote":
-      process.exit(await cmdPromote(config, oneProtocol(config, positional), flags));
-    case "rollback":
-      process.exit(await cmdRollback(config, oneProtocol(config, positional), flags));
-    case "abort":
-      process.exit(await cmdAbort(config, oneProtocol(config, positional), flags));
-    case "status":
-      process.exit(await cmdStatus(config));
-    case "--version":
-    case "-v":
-      console.log("trial 0.1.0");
-      process.exit(0);
-    case undefined:
-    case "help":
-    case "--help":
-      console.log(`
-  ${ui.c.bold("trial")}  ${ui.c.dim("experiment protocols as code for Flagsmith")}  ${ui.c.dim("v0.1.0")}
+/**
+ * Help answers before configuration is loaded, and that ordering is the point.
+ *
+ * Two defects made it necessary. Help was matched only as a command, so
+ * `trial promote --help` fell through to promote and *executed* it — a tool
+ * whose claim is "nothing mutates without a decision" must not mutate when
+ * asked for documentation. And `loadConfig()` ran before dispatch, so a fresh
+ * clone with no `.env.local` could not read the help at all: it died on a
+ * missing API key, which is a bad first impression for a repo someone is
+ * evaluating.
+ *
+ * Every spelling of the request now exits 0 with no credentials, no connection
+ * and no write. A fake API counts requests in the test, and the version comes
+ * from package.json so the help text cannot drift from the release again.
+ */
+function printHelp(): never {
+  console.log(`  ${ui.c.bold("trial")}  ${ui.c.dim("experiment protocols as code for Flagsmith")}  ${ui.c.dim(`v${VERSION}`)}
 
   ${ui.c.dim("lifecycle")}
     trial plan      [file …]   validate, scan the code, diff against the live environment
@@ -1737,9 +1726,51 @@ async function main() {
 
   ${ui.c.dim("every write is gated")} — nothing changes without --yes or an explicit y.
   ${ui.c.dim("every decision appends to")} audit.jsonl
-  ${ui.c.dim("read-only gate for CI")} trial promote --check
-`);
-      process.exit(0);
+  ${ui.c.dim("read-only gate for CI")} trial promote --check`);
+  process.exit(0);
+}
+
+function isHelpRequest(command: string | undefined, rest: string[]): boolean {
+  if (command === undefined) return true;
+  if (command === "help" || command === "--help" || command === "-h") return true;
+  return rest.includes("--help") || rest.includes("-h");
+}
+
+// ---------------------------------------------------------------- main
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  if (isHelpRequest(command, rest)) printHelp();
+  // Version answers before configuration for the same reason help does: a
+  // reader checking what they installed should not need a key to ask.
+  if (command === "--version" || command === "-v") {
+    console.log(`trial ${VERSION}`);
+    process.exit(0);
+  }
+  const { flags, positional } = parseArgs(rest);
+  const config = loadConfig();
+
+  switch (command) {
+    case "plan":
+      process.exit(await cmdPlan(config, protocols(config, positional), flags));
+    case "apply":
+      process.exit(await cmdApply(config, protocols(config, positional), flags));
+    case "approve":
+      process.exit(await cmdApprove(config, oneProtocol(config, positional), flags));
+    case "enroll":
+      process.exit(await cmdEnroll(config, oneProtocol(config, positional), flags));
+    case "simulate":
+      process.exit(await cmdSimulate(config, oneProtocol(config, positional), flags));
+    case "readout":
+      process.exit(await cmdReadout(config, oneProtocol(config, positional), flags));
+    case "promote":
+      process.exit(await cmdPromote(config, oneProtocol(config, positional), flags));
+    case "rollback":
+      process.exit(await cmdRollback(config, oneProtocol(config, positional), flags));
+    case "abort":
+      process.exit(await cmdAbort(config, oneProtocol(config, positional), flags));
+    case "status":
+      process.exit(await cmdStatus(config));
     default:
       console.error(`unknown command: ${command}`);
       process.exit(1);
