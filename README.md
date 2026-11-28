@@ -13,14 +13,15 @@ more than one that always finds a reason to.
 Two verdicts, one command, the same protocol file:
 
 ```
-$ TRIAL_ENV=Development trial promote --check      # a guardrail moved
+$ TRIAL_ENV=Development TRIAL_ENVIRONMENT_KEY=$DEV_ENV \
+    trial promote --check                          # a guardrail moved
   not promotable  pricing-billing-default
     · guardrail billing_switched_away rose 3.10% vs 0.00% on control
     win 97.5%  lift +31.2%
 $ echo $?
 1
 
-$ trial promote --check                            # guardrail clear
+$ trial promote --check                            # Production, guardrail clear
   promotable  pricing-billing-default
     win 99.8%  lift +20.1%
 $ echo $?
