@@ -32,6 +32,19 @@ import * as ui from "./render.ts";
 
 type Flags = Record<string, string | boolean>;
 
+/**
+ * Flags that never take a value.
+ *
+ * Without this list every `--flag` swallows the next word, so the natural
+ * `trial promote --check experiments/foo.yaml` reads the path as the value of
+ * `--check`. Positional arguments then hold nothing, `protocols()` falls back
+ * to "every file in experiments/", and the gate answers about a different
+ * protocol than the caller named — while exiting 0. That is the exact class of
+ * silent failure this tool exists to catch, so the list is explicit and a test
+ * pins it.
+ */
+const BOOLEAN_FLAGS = new Set(["check", "json", "yes"]);
+
 function parseArgs(argv: string[]): { flags: Flags; positional: string[] } {
   const flags: Flags = {};
   const positional: string[] = [];
@@ -40,6 +53,7 @@ function parseArgs(argv: string[]): { flags: Flags; positional: string[] } {
     if (arg.startsWith("--")) {
       const [key, inline] = arg.slice(2).split("=");
       if (inline !== undefined) flags[key] = inline;
+      else if (BOOLEAN_FLAGS.has(key)) flags[key] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith("--")) flags[key] = argv[++i];
       else flags[key] = true;
     } else positional.push(arg);

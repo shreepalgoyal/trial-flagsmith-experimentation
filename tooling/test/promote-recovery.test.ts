@@ -585,3 +585,35 @@ describe("rollback: partial failure", () => {
     assert.deepEqual(writes, [], "a second rollback must send no writes");
   });
 });
+
+/**
+ * `promote --check <file>` is the one invocation a CI job writes, and it was
+ * the one invocation that did not read the file it was given: the parser let
+ * `--check` swallow the path, so the positional list came back empty, the
+ * command fell through to "every file in experiments/" and gated the protocol
+ * that happened to be there — reporting a green verdict while exiting 0.
+ *
+ * The weakened copy lives outside `experiments/` on purpose. Inside it, the
+ * fallback would have found two protocols and failed loudly, which would hide
+ * the bug behind a different error.
+ */
+describe("the file you name is the file that is gated", () => {
+  it("gates the protocol after --check instead of falling back to experiments/", async () => {
+    const alt = path.join(root, "alt");
+    mkdirSync(alt, { recursive: true });
+    const weakened = path.join(alt, "recovery-check.yaml");
+    writeFileSync(weakened, PROTOCOL.replace("min_chance_to_win: 0.95", "min_chance_to_win: 0.60"));
+
+    const result = await run("promote", "--check", "alt/recovery-check.yaml");
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 1, `a lowered threshold must not be promotable:\n${output}`);
+    assert.match(output, /changed since it was approved/, output);
+  });
+
+  it("refuses a path that does not exist instead of gating a different file", async () => {
+    const result = await run("promote", "--check", "alt/not-a-protocol.yaml");
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 1, output);
+    assert.match(output, /ENOENT/, output);
+  });
+});

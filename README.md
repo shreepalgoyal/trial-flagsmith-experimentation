@@ -54,7 +54,7 @@ that can say no is the point of the project.
 
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
-make test    # 91 unit tests, typecheck, instrumentation lint
+make test    # 93 unit tests, typecheck, instrumentation lint
 ```
 
 Trial wraps Flagsmith Experimentation with three things the dashboard does not
@@ -224,7 +224,7 @@ Then:
 ```bash
 make demo        # the pricing page on http://localhost:5173
 make readout     # current results with lift, credible interval and win chance
-make test        # 91 unit tests over validation, inference, the gate and every partial failure of the write path
+make test        # 93 unit tests over validation, inference, the gate and every partial failure of the write path
 ```
 
 | | |
@@ -619,7 +619,7 @@ Judges score against these bullets, so here is each one answered.
 | - | - |
 | Self-hosted Flagsmith | `docker-compose.yml`: `EXPERIMENTATION_ENABLED`, `USE_POSTGRES_FOR_ANALYTICS`, `WAREHOUSE_CREDENTIALS_SECRET` |
 | Integrations and plugins | `action.yml` — a composite GitHub Action that lints protocols on a PR and gates a release on the decision (`docs/ci.md`) |
-| Developer tools | `trial` CLI, 91 tests, `make verify`, `lint_setup.py` |
+| Developer tools | `trial` CLI, 93 tests, `make verify`, `lint_setup.py` |
 | Easy for others to reuse | `make up` is one command and idempotent; `docs/adapting.md` is five steps; `make verify` prints the fix for whatever is wrong |
 
 **Track 04 · Flagsmith Agent Skills**
@@ -667,11 +667,12 @@ tooling/test/
   lifecycle.test.ts                65 tests over the logic that decides what ships
   check-readonly.test.ts           7 tests: the gate sends no writes, and a fresh
                                    checkout is verified against the committed approval
-  promote-recovery.test.ts        16 tests: every partial failure of promote/rollback,
+  promote-recovery.test.ts        18 tests: every partial failure of promote/rollback,
                                    that a retry converges, that apply will not re-approve
                                    a changed file, that an unattended `approve` refuses
-                                   without `--yes`, and that an approved one writes no
-                                   instance changes — including after it has concluded
+                                   without `--yes`, that an approved one writes no
+                                   instance changes — including after it has concluded —
+                                   and that `--check <file>` gates the file it was given
   lint-detector.test.ts            3 tests: the instrumentation lint still detects
                                    what it claims to, after narrowing its scope
 scripts/

@@ -82,6 +82,11 @@ node tooling/src/cli.ts promote --check      # exit 1 when not promotable
 
 `--json` makes both machine-readable. `NO_COLOR=1` keeps logs clean.
 
+Both commands take an optional protocol path, and the file you name is the file
+that gets gated: `promote --check experiments/checkout.yaml` answers about that
+file, and a path that does not exist exits 1 instead of falling back to
+`experiments/`. The action's `protocol` input is passed through the same way.
+
 ## Why gate on `check` rather than on a threshold you compute yourself
 
 The rule lives in the protocol file, under version control:
