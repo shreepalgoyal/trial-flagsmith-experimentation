@@ -73,9 +73,9 @@ It is used in all four tracks:
 | Track | What Trial contributes |
 | - | - |
 | **01 · Test Something Real** | A real experiment on a working pricing page: multivariate flag, occurrence metric, guardrail metric, Bayesian readout, winner shipped at 100% |
-| **02 · AI Agents and Feature Flags** | An agent drives the whole lifecycle through the Flagsmith CLI and API, stopping at three explicit approval gates and refusing to promote below 95% confidence |
+| **02 · AI Agents and Feature Flags** | Built for an agent to drive the whole lifecycle through the Flagsmith CLI and API: three explicit approval gates, a refusal below 95% confidence, and a read-only audit path a cold-start agent ran end to end |
 | **03 · Build on Open Source Flagsmith** | `docker compose up` gives a self-hosted Flagsmith with experimentation enabled, a connected warehouse and a seeded project — plus a composite **GitHub Action** that lints protocols on a PR and gates a release on the decision (validated inside this repo's own workflow; not yet run as a third-party `uses:` step) |
-| **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill that runs the whole job with the official CLI |
+| **04 · Flagsmith Agent Skills** | `skills/flagsmith-experiment-lifecycle/` — a measured, token-efficient skill for the whole lifecycle over the official CLI. The read path has been run end to end by an agent; the write path by the CLI and its tests |
 
 ---
 
@@ -615,7 +615,7 @@ Judges score against these bullets, so here is each one answered.
 | Bullet | Where |
 | - | - |
 | Flagsmith CLI, API or MCP | The CLI for flag state and `eval`; the Management API for experimentation; `flagsmith api` for anything without a verb |
-| Saves real time | A protocol check takes **80ms**; the failure it prevents surfaces in days. Five failure modes caught before traffic in `make prove` |
+| Saves real time | A protocol check takes **80ms**; the failure it prevents surfaces in days. Five failure modes caught before traffic in `make prove`. What it replaces is not typing: `apply` creates the flag, the variants, three metrics and the experiment through separate Management API calls, and `readout` does the Beta-Binomial maths and the sample-size check. No time-saved percentage is claimed here, because there is no fair baseline to measure one against |
 | A human approves changes | Three gates, an `audit.jsonl` recording who approved what, and `promote --check` which writes nothing and answers with an exit code |
 | Clear output | `trial readout` and `trial promote --check`, both shown verbatim above |
 
@@ -632,10 +632,19 @@ Judges score against these bullets, so here is each one answered.
 
 | Bullet | Where |
 | - | - |
-| Completes the whole job | `skills/flagsmith-experiment-lifecycle/` — audit or run, from hypothesis to shipped winner |
+| Completes the whole job | `skills/flagsmith-experiment-lifecycle/` — audit or run, from hypothesis to shipped winner. That is the skill's design and its branch structure; which half has actually been executed is stated below |
 | Token efficiency | **90% less** warm (3,282 → 332), measured by `scripts/token_log.py workflow`; the cold run is 3% *worse* than the dumps because `SKILL.md` loads in full |
 | Creative use of the CLI | `--jq` trimming, `api /api/v1/…`, `eval --test` for pipeline gating, `config --json`, `flag update`, `feature create` |
 | Safety around production changes | A stated autonomy split, a refusal contract that forbids retrying with a lower bar, per-environment locks, and an exit-code table |
+
+**What an agent has and has not done.** The skill was given to a cold-start
+coding agent with only `SKILL.md` in context, and that session ran the **audit
+path** end to end — `flagsmith flag list`, `flagsmith config`, `trial status`,
+`trial plan --json`, `trial promote --check --json` — then stopped at the
+approval boundary without writing anything. The **run path** (`apply`,
+`enroll`, `simulate`, `promote`) is covered by the 109 tests and by the CLI in
+the demo; it has not been driven end to end by an agent in a recorded session.
+The distinction is the same one the tool itself enforces: an audit is not a run.
 
 **Flagsmith surfaces used:** Feature flags · Experimentation · Segments (the
 experiment's rollout segment) · Remote config (`pricing_hero`) · Flagsmith CLI ·
