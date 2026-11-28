@@ -6,9 +6,14 @@ import { createApi } from "./api.ts";
 import { loadConfig, type Config } from "./config.ts";
 import {
   apply,
+  approvalRecord,
   diff,
   hasWork,
+  hashProtocol,
+  protocolDrift,
+  readApproval,
   readLock,
+  writeApproval,
   writeLock,
   type Change,
 } from "./engine.ts";
@@ -145,12 +150,62 @@ function audit(config: Config) {
   return AuditLog.forProject(config.root);
 }
 
+/**
+ * The YAML that was approved is the YAML that must run.
+ *
+ * Every lifecycle command calls this before it touches the instance. A changed
+ * file means the approval no longer describes what would happen, so the safe
+ * move is to stop and say so rather than to guess.
+ *
+ * Crucially, a *missing* approval is also a stop. Skipping the check when no
+ * record exists would mean a fresh CI checkout — the place where a modified
+ * YAML is most likely to arrive unannounced — silently gets no check at all.
+ */
+function requireUnchanged(
+  config: Config,
+  protocol: Protocol,
+  envKey: string,
+  lock: Record<string, any> | null,
+): void {
+  const { record, source } = approvalRecord(config, protocol, envKey, lock);
+
+  if (!record) {
+    throw new Error(
+      `${protocol.name} has no approval record for this environment, so the file on disk cannot be\n` +
+        `  shown to be the file that was approved.\n` +
+        `  Run \`trial apply --yes\` and commit experiments/approvals/, or restore the approved version.`,
+    );
+  }
+
+  const drift = protocolDrift(protocol, record);
+  if (drift) {
+    throw new Error(
+      `${drift}\n` +
+        `  the approval was granted for the file as it was (record: ${source}). Restore it, or run\n` +
+        `  \`trial apply\` again so the change is reviewed before any traffic moves.`,
+    );
+  }
+}
+
+/** `plan` reports drift instead of throwing: it is the review step. */
+function describeDrift(
+  config: Config,
+  protocol: Protocol,
+  envKey: string,
+  lock: Record<string, any> | null,
+): string | null {
+  const { record, source } = approvalRecord(config, protocol, envKey, lock);
+  if (!record) return "no approval record — this protocol has not been approved in this environment";
+  const drift = protocolDrift(protocol, record);
+  if (!drift) return null;
+  return `${drift} (record: ${source})`;
+}
+
 // ---------------------------------------------------------------- plan
 
 async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<number> {
   const envKey = requireEnv(config);
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
-  const log = audit(config);
 
   const quiet = Boolean(flags.json);
   if (!quiet) ui.header("trial · plan", `${config.apiUrl}  ${config.environment ?? ""}`.trim());
@@ -181,6 +236,13 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
     if (!quiet) showChecks(protocol, config.root, findings);
 
     const lock = readLock(config, protocol, envKey);
+    const drift = describeDrift(config, protocol, envKey, lock);
+    if (drift && !quiet) {
+      console.log(`  ${ui.c.red("protocol changed")}  ${ui.c.dim(drift)}`);
+      console.log(
+        `  ${ui.c.dim("the approved file is not this file — re-approve it before any write")}\n`,
+      );
+    }
     if (lock && (lock.status === "promoted" || lock.status === "completed")) {
       if (!quiet) {
         console.log(
@@ -188,7 +250,7 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
         );
         console.log();
       }
-      payload.push({ protocol: protocol.name, changes: [], concluded: true, findings });
+      payload.push({ protocol: protocol.name, changes: [], concluded: true, findings, drift });
       continue;
     }
 
@@ -199,18 +261,11 @@ async function cmdPlan(config: Config, files: string[], flags: Flags): Promise<n
       showPlan(changes);
       console.log();
     }
-    payload.push({ protocol: protocol.name, changes, findings });
+    payload.push({ protocol: protocol.name, changes, findings, drift });
   }
 
-  log.write({
-    actor: "agent",
-    action: "plan",
-    target: files.map((f) => path.basename(f)).join(","),
-    decision: errors > 0 ? "refused" : "proposed",
-    reason: errors > 0 ? `${errors} validation errors` : "ready to apply",
-    detail: { fingerprint: fingerprint(payload), changes: files.length },
-  });
-
+  // `plan` is read-only, including locally: it does not append to the audit
+  // trail, so a CI run leaves the workspace untouched.
   if (!quiet) ui.summary({ errors, warnings });
   if (errors > 0) {
     if (!quiet) console.log(`  ${ui.c.red("plan blocked")} — fix the errors above\n`);
@@ -257,6 +312,20 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
 
     const lock = readLock(config, protocol, envKey);
 
+    // `apply` is where an approval is granted, so a changed file is allowed
+    // here — that is the re-approval path. What is not allowed is rewriting the
+    // protocol underneath an experiment that is already collecting traffic.
+    if (lock?.status === "running") {
+      const { record } = approvalRecord(config, protocol, envKey, lock);
+      const drift = record ? protocolDrift(protocol, record) : null;
+      if (drift) {
+        throw new Error(
+          `${drift}\n` +
+            `  ${protocol.name} is enrolled and collecting traffic. Run \`trial abort\` before changing it.`,
+        );
+      }
+    }
+
     // A concluded experiment must not be re-applied. Before this guard, running
     // the lifecycle again reset the flag's base value back to control, silently
     // undoing the rollout that promote had just shipped.
@@ -283,11 +352,81 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
     console.log();
 
     if (!hasWork(changes)) {
+      // Nothing to change on the instance. That is *not* the same as "this file
+      // is approved", and conflating the two is how a changed protocol would
+      // slip through: an edit that only touches a threshold, a guardrail or the
+      // hypothesis produces an empty live diff, so a helpful auto-refresh would
+      // re-approve it with nobody looking.
+      //
+      // So `apply` refuses here and points at `trial approve`, which is the one
+      // command whose whole job is to record a decision, and which prompts.
+      const existing = approvalRecord(config, protocol, envKey, lock);
+      const drift = existing.record ? protocolDrift(protocol, existing.record) : null;
+
+      if (!existing.record) {
+        log.write({
+          actor: "agent",
+          action: "apply",
+          target: protocol.name,
+          decision: "refused",
+          reason: "live resources match the file, but there is no approval record",
+        });
+        console.log(`  ${ui.c.red("not approved")}  ${protocol.name}`);
+        console.log(
+          `  ${ui.c.dim("·")} the live resources already match this file, so apply would write nothing —`,
+        );
+        console.log(
+          `  ${ui.c.dim("·")} but no approval record exists, so the file cannot be shown to be approved.`,
+        );
+        console.log(
+          `  ${ui.c.dim("→")} run \`trial approve ${file}\` (it prompts), then commit experiments/approvals/\n`,
+        );
+        return 1;
+      }
+
+      if (drift) {
+        log.write({
+          actor: "agent",
+          action: "apply",
+          target: protocol.name,
+          decision: "refused",
+          reason: `file changed since approval and the live instance already matches the new file: ${drift}`,
+        });
+        console.log(`  ${ui.c.red("not approved")}  ${drift}`);
+        console.log(
+          `  ${ui.c.dim("·")} the live resources already match the new file, so apply would write nothing —`,
+        );
+        console.log(
+          `  ${ui.c.dim("·")} and the change would be approved silently if it did. Refusing instead.`,
+        );
+        console.log(
+          `  ${ui.c.dim("→")} restore the approved file, or run \`trial approve ${file}\` to accept the change\n`,
+        );
+        return 1;
+      }
+
       console.log(`  ${ui.c.green("✓")} already up to date\n`);
       continue;
     }
 
     const print = fingerprint(changes);
+
+    // If a record exists and the file no longer matches it, say so *before* the
+    // prompt. Applying is the re-approval path, but the person saying yes has to
+    // know they are approving a change to the protocol, not just a resource
+    // update — the live diff alone does not show a lowered threshold or a
+    // removed guardrail.
+    const previous = approvalRecord(config, protocol, envKey, lock);
+    const pendingDrift = previous.record ? protocolDrift(protocol, previous.record) : null;
+    if (pendingDrift) {
+      console.log(`  ${ui.c.yellow("changed")}  ${pendingDrift}`);
+      console.log(
+        `  ${ui.c.dim("·")} you are re-approving the file as it is now, not the version that was approved\n`,
+      );
+    } else if (!previous.record) {
+      console.log(`  ${ui.c.yellow("new")}  no approval record yet — this apply creates one\n`);
+    }
+
     const approved = await confirm(`apply ${protocol.name} (${print})`, {
       yes: Boolean(flags.yes),
       nonInteractive: !isInteractive(),
@@ -298,7 +437,11 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
       action: "apply",
       target: protocol.name,
       decision: approved ? "approved" : "refused",
-      reason: approved ? "operator confirmed" : "operator declined",
+      reason: approved
+        ? pendingDrift
+          ? `operator confirmed a protocol that changed since approval: ${pendingDrift}`
+          : "operator confirmed"
+        : "operator declined",
       detail: { fingerprint: print },
     });
 
@@ -320,6 +463,16 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
       ),
     });
 
+    // The committed record of what was approved. This is what a fresh checkout
+    // checks the YAML against, so it is written here — at the moment a human
+    // said yes — and belongs in version control with the protocol.
+    writeApproval(config, protocol, envKey, {
+      experimentId: applied.experiment!.id,
+      featureId: applied.feature!.id,
+      approvedBy: approver(),
+      approvedVia: flags.yes ? "trial apply --yes" : "trial apply",
+    });
+
     log.write({
       actor: "agent",
       action: "apply",
@@ -329,8 +482,172 @@ async function cmdApply(config: Config, files: string[], flags: Flags): Promise<
     });
 
     console.log(`\n  ${ui.c.green("✓")} applied`);
+    console.log(
+      `  ${ui.c.dim("commit")}  experiments/approvals/${protocol.name}.${envKey}.json`,
+    );
     console.log(`  ${ui.c.dim("→ next:")} trial enroll\n`);
   }
+  return 0;
+}
+
+// -------------------------------------------------------------- approve
+
+/** Self-reported, and only as trustworthy as the machine. The commit author is the real attribution. */
+function approver(): string {
+  return process.env.GIT_AUTHOR_NAME || process.env.USER || process.env.LOGNAME || "unknown";
+}
+
+/**
+ * Record that a human accepted the file as it stands.
+ *
+ * This is the only command whose purpose is to write an approval record, and it
+ * exists so that `apply` never has to guess. It refuses when the live instance
+ * does not match the file — that is what `apply` is for — and it refuses to
+ * re-approve a changed file underneath a running experiment.
+ */
+async function cmdApprove(config: Config, file: string, flags: Flags): Promise<number> {
+  const envKey = requireEnv(config);
+  const protocol = loadProtocol(file);
+  const api = createApi({ apiUrl: config.apiUrl, token: config.token });
+  const log = audit(config);
+  const lock = await lockFor(api, config, protocol, envKey);
+
+  // No `--json`: this is a decision, and the output is for the person making it.
+  ui.header("trial · approve", `${protocol.name}  ${config.environment ?? envKey}`);
+
+  const counts = showFindings([...validate(protocol), ...scanCode(protocol, config.root)]);
+  if (counts.errors > 0) {
+    ui.summary({ errors: counts.errors, warnings: counts.warnings });
+    log.write({
+      actor: "agent",
+      action: "approve",
+      target: protocol.name,
+      decision: "refused",
+      reason: `${counts.errors} validation errors`,
+    });
+    console.log(`  ${ui.c.red("not approved")} — the protocol is invalid\n`);
+    return 1;
+  }
+
+  const state = await resolveSafe(api, protocol, config, envKey);
+  const changes = diff(protocol, state);
+  if (hasWork(changes)) {
+    showPlan(changes);
+    console.log(
+      `\n  ${ui.c.red("not approved")} — the live instance does not match this file\n` +
+        `  ${ui.c.dim("·")} approving it would claim a state that does not exist. Run \`trial apply\` first.\n`,
+    );
+    log.write({
+      actor: "agent",
+      action: "approve",
+      target: protocol.name,
+      decision: "refused",
+      reason: "live instance does not match the protocol",
+    });
+    return 1;
+  }
+
+  const existing = approvalRecord(config, protocol, envKey, lock);
+  const drift = existing.record ? protocolDrift(protocol, existing.record) : null;
+
+  // The *file* is what this command maintains. The lock is a valid fallback for
+  // the gate on the machine that ran `apply`, but it never travels, so it must
+  // not satisfy `approve` — otherwise a fresh clone is told "already approved"
+  // and the record that CI needs is never written.
+  const onDisk = readApproval(config, protocol, envKey);
+  const fileDrift = onDisk ? protocolDrift(protocol, onDisk) : null;
+
+  // Approving a changed file while traffic is flowing is the exact bypass the
+  // lock exists to prevent, so it needs an abort first even though nothing here
+  // touches the instance.
+  if (drift && lock?.status === "running") {
+    log.write({
+      actor: "agent",
+      action: "approve",
+      target: protocol.name,
+      decision: "refused",
+      reason: `drift while enrolled: ${drift}`,
+    });
+    throw new Error(
+      `${drift}\n` +
+        `  ${protocol.name} is enrolled and collecting traffic. Run \`trial abort\` before approving a change.`,
+    );
+  }
+
+  // A concluded experiment is history. Re-approving an edited file here would
+  // let the record be rewritten to match a protocol that never shipped, so the
+  // change has to be a new experiment rather than a new approval.
+  if (drift && lock?.status && lock.status !== "created") {
+    log.write({
+      actor: "agent",
+      action: "approve",
+      target: protocol.name,
+      decision: "refused",
+      reason: `drift after the experiment concluded (${lock.status}): ${drift}`,
+    });
+    throw new Error(
+      `${drift}\n` +
+        `  ${protocol.name} is already ${String(lock.status)}. The approved file is part of that record;\n` +
+        `  a changed protocol is a new experiment, not a new approval.`,
+    );
+  }
+
+  const hash = hashProtocol(protocol);
+
+  if (onDisk && !fileDrift) {
+    console.log(`  ${ui.c.green("✓")} already approved  ${ui.c.dim(hash.slice(0, 12))}`);
+    console.log(
+      `  ${ui.c.dim("record")}  experiments/approvals/${protocol.name}.${envKey}.json\n`,
+    );
+    return 0;
+  }
+
+  if (fileDrift) {
+    console.log(`  ${ui.c.yellow("changed")}  ${fileDrift}`);
+    console.log(
+      `  ${ui.c.dim("·")} the live instance already matches the new file, so nothing will be written to it —`,
+    );
+    console.log(`  ${ui.c.dim("·")} this records the new content as approved\n`);
+  }
+
+  const approved = await confirm(
+    `approve ${protocol.name} in ${config.environment ?? envKey} (${hash.slice(0, 12)})`,
+    {
+      yes: Boolean(flags.yes),
+      nonInteractive: !isInteractive(),
+      prompt: `Approve ${protocol.name} as it is on disk?`,
+    },
+  );
+
+  log.write({
+    actor: approved ? "human" : "agent",
+    action: "approve",
+    target: protocol.name,
+    decision: approved ? "approved" : "refused",
+    reason: approved
+      ? fileDrift
+        ? `re-approved after a change: ${fileDrift}`
+        : "approval recorded for an unchanged protocol"
+      : "operator declined",
+    detail: { protocol: hash, environment: envKey, drift: fileDrift ?? null, source: onDisk ? "approval" : lock ? "lock" : "new" },
+  });
+
+  if (!approved) {
+    console.log(`  ${ui.c.yellow("skipped")} — no record written\n`);
+    return 1;
+  }
+
+  writeApproval(config, protocol, envKey, {
+    experimentId: state.experiment?.id ?? lock?.experimentId ?? null,
+    featureId: state.feature?.id ?? null,
+    approvedBy: approver(),
+    approvedVia: flags.yes ? "trial approve --yes" : "trial approve",
+  });
+
+  console.log(`  ${ui.c.green("✓")} approved  ${ui.c.dim(hash.slice(0, 12))}`);
+  console.log(
+    `  ${ui.c.dim("commit")}  experiments/approvals/${protocol.name}.${envKey}.json  ${ui.c.dim("— the record only has force once it is committed")}\n`,
+  );
   return 0;
 }
 
@@ -344,6 +661,7 @@ async function cmdEnroll(config: Config, file: string, flags: Flags): Promise<nu
   const lock = readLock(config, protocol, envKey);
 
   if (!lock?.experimentId) throw new Error("run `trial apply` first");
+  requireUnchanged(config, protocol, envKey, lock);
 
   // Re-running the lifecycle must be safe: an experiment that is already
   // running or finished is not started again.
@@ -387,13 +705,22 @@ async function cmdEnroll(config: Config, file: string, flags: Flags): Promise<nu
     {},
   );
 
+  // A 200 is not proof. Read the status the instance actually reports, because
+  // a draft experiment that failed to start records nothing and looks healthy.
+  const status = (result?.status ?? (await api.getExperiment(envKey, lock.experimentId)).status) as string;
+  if (status !== "running") {
+    throw new Error(
+      `Flagsmith reports the experiment as "${status}", not running — no traffic is being recorded`,
+    );
+  }
+
   writeLock(config, protocol, envKey, { ...lock, status: "running", startedAt: new Date().toISOString() });
   log.write({
     actor: "agent",
     action: "enroll",
     target: protocol.name,
     decision: "applied",
-    detail: { status: result?.status ?? "running" },
+    detail: { status },
   });
 
   console.log(`  ${ui.c.green("✓")} experiment is running — the flag is now locked\n`);
@@ -504,6 +831,7 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
   const lock = await lockFor(api, config, protocol, envKey);
+  requireUnchanged(config, protocol, envKey, lock);
 
   const refresh = await requestRefresh(api, envKey, lock.experimentId);
   if (refresh.refreshed) {
@@ -524,7 +852,12 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
       `  ${ui.c.yellow("cached")} ${ui.c.dim(`engine allows one refresh per 5 min — ${refresh.retryAfterSeconds}s left`)}`,
     );
   }
-  if (data.asOf) console.log(`  ${ui.c.dim(`as of ${data.asOf}`)}`);
+  if (data.asOf) {
+    const age = data.staleSeconds;
+    const suffix =
+      age === null ? "" : age < 3600 ? ` · ${Math.round(age / 60)}m old` : ` · ${(age / 3600).toFixed(1)}h old`;
+    console.log(`  ${ui.c.dim(`as of ${data.asOf}${suffix}`)}`);
+  }
   console.log();
 
   console.log(
@@ -619,16 +952,22 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
     );
   }
 
-  // Sample ratio mismatch: a clean p-value means the split behaved.
-  if (data.srmPValue !== null) {
-    const p = data.srmPValue;
-    if (p < 0.001) {
+  // Sample ratio mismatch. The test always runs: Flagsmith's own field is
+  // `null` on this instance, so the p-value is computed from the exposure
+  // counts and labelled when it is local.
+  if (data.srm) {
+    const p = data.srm.pValue;
+    const threshold = protocol.decision?.srm_p_value_threshold ?? 0.001;
+    const source = data.srmSource === "engine" ? "" : " · computed from exposure counts";
+    if (p < threshold) {
       console.log(
-        `  ${ui.c.red("SRM")}  split is skewed (p=${p.toFixed(4)}) — exposures did not divide as configured`,
+        `  ${ui.c.red("SRM")}  split is skewed (p=${p.toFixed(4)})${source} — exposures did not divide as configured`,
       );
     } else {
-      console.log(`  ${ui.c.dim(`SRM p=${p.toFixed(3)} — split looks healthy`)}`);
+      console.log(`  ${ui.c.dim(`SRM p=${p.toFixed(3)} — split looks healthy${source}`)}`);
     }
+  } else {
+    console.log(`  ${ui.c.yellow("SRM")}  no split evidence — promotion will be refused`);
   }
 
   const decision = decide(protocol, data);
@@ -637,7 +976,7 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
   if (decision.promote) {
     ui.box(
       [
-        `${ui.c.green("SHIP")}  ${data.metrics[0].treatment} beats control`,
+        `${ui.c.green("SHIP")}  ${decision.goalMetric!.treatment} beats control`,
         `chance to win ${ui.c.bold(((decision.goalMetric!.inference!.chanceToWin) * 100).toFixed(1) + "%")}  ·  lift ${ui.pct(decision.goalMetric!.inference!.lift)}`,
         `95% CI ${(decision.goalMetric!.inference!.interval[0] * 100).toFixed(1)}% … ${(decision.goalMetric!.inference!.interval[1] * 100).toFixed(1)}%`,
       ],
@@ -673,7 +1012,9 @@ async function cmdReadout(config: Config, file: string, flags: Flags): Promise<n
   } else {
     console.log(`\n  ${ui.c.dim("→ next:")} trial promote\n`);
   }
-  return decision.promote ? 0 : 0;
+  // `readout` is informational: the verdict is carried by `promote --check`.
+  // A successful readout is exit 0 whether or not it recommends shipping.
+  return 0;
 }
 
 // ------------------------------------------------------------- promote
@@ -683,19 +1024,53 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
   const lock = await lockFor(api, config, protocol, envKey);
+  requireUnchanged(config, protocol, envKey, lock);
 
   const log = audit(config);
+  const check = Boolean(flags.check);
 
-  // The gate must judge current data, not whatever the last readout cached.
-  // This is best-effort: the engine allows one refresh per five minutes, and a
-  // 429 just means the cached figures are under five minutes old.
-  const refresh = await requestRefresh(api, envKey, lock.experimentId);
-  if (refresh.refreshed) {
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+  // `--check` is the read-only gate for CI and agents: no refresh, no write,
+  // no prompt, no audit record. It reads the last computed result and reports
+  // how old that result is, so a caller can tell a fresh verdict from a stale
+  // one instead of being quietly handed either.
+  //
+  // The interactive path refreshes first, because a human is about to ship.
+  let refresh: { refreshed: boolean; retryAfterSeconds: number | null; message: string } = {
+    refreshed: false,
+    retryAfterSeconds: null,
+    message: "check is read-only; no refresh requested",
+  };
+  // Refreshing a closed experiment is pointless — the result is final — and a
+  // re-run of `promote` on something already shipped should not mutate anything
+  // at all. Check the status before spending a refresh.
+  const early = check
+    ? null
+    : await api.getExperiment(envKey, lock.experimentId).catch(() => null);
+  if (!check && early?.status !== "completed") {
+    refresh = await requestRefresh(api, envKey, lock.experimentId);
+    if (refresh.refreshed) {
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+    }
   }
 
   const data = await readout(api, protocol, envKey, lock.experimentId);
   if (!data) {
+    if (check) {
+      const payload = {
+        promotable: false,
+        reasons: ["no results have been computed for this experiment yet"],
+        experimentStatus: null,
+        asOf: null,
+        staleSeconds: null,
+        srm: null,
+      };
+      if (flags.json) console.log(JSON.stringify(payload, null, 2));
+      else {
+        console.log(`  ${ui.c.red("not promotable")}  ${protocol.name}`);
+        console.log(`    ${ui.c.dim("·")} no results have been computed for this experiment yet`);
+      }
+      return 1;
+    }
     throw new Error(
       "no results to decide on — the warehouse has no exposures for this experiment yet",
     );
@@ -703,20 +1078,24 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
 
   const decision = decide(protocol, data);
 
-  // Read-only gate for CI and agents: report the verdict, exit 0 or 1, write
-  // nothing and never prompt. A pipeline step can branch on this safely.
-  if (flags.check) {
+  if (check) {
     if (flags.json) {
       console.log(
         JSON.stringify(
           {
             promotable: decision.promote,
             reasons: decision.reasons,
+            winner: decision.goalMetric?.treatment ?? null,
             chanceToWin: decision.goalMetric?.inference?.chanceToWin ?? null,
             lift: decision.goalMetric?.inference?.lift ?? null,
             interval: decision.goalMetric?.inference?.interval ?? null,
-            winner: decision.goalMetric?.treatment ?? null,
             exposures: data.totalExposed,
+            experimentStatus: data.status,
+            asOf: data.asOf,
+            staleSeconds: data.staleSeconds,
+            srm: data.srm
+              ? { pValue: data.srm.pValue, source: data.srmSource }
+              : null,
           },
           null,
           2,
@@ -732,11 +1111,25 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
           `    ${ui.c.dim("win")} ${(decision.goalMetric.inference.chanceToWin * 100).toFixed(1)}%  ${ui.c.dim("lift")} ${ui.pct(decision.goalMetric.inference.lift)}`,
         );
       }
+      if (data.asOf) {
+        console.log(
+          `    ${ui.c.dim("evidence")} ${ui.c.dim(`${data.status} · as of ${data.asOf}`)}`,
+        );
+      }
     }
     return decision.promote ? 0 : 1;
   }
 
   ui.header("trial · promote", protocol.name);
+  if (refresh.refreshed) {
+    console.log(`  ${ui.c.dim("results refreshed just now")}`);
+  } else if (refresh.retryAfterSeconds) {
+    console.log(
+      `  ${ui.c.dim(`cached — engine allows one refresh per 5 min (${refresh.retryAfterSeconds}s left)`)}`,
+    );
+  }
+  if (data.asOf) console.log(`  ${ui.c.dim(`as of ${data.asOf}`)}`);
+  console.log();
 
   if (!decision.promote) {
     console.log(`  ${ui.c.red("refused")} — the gate is closed\n`);
@@ -755,6 +1148,49 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
   const winner = decision.goalMetric!.treatment;
   const variant = protocol.flag.variants.find((v) => v.key === winner);
   if (!variant) throw new Error(`winner ${winner} is not in the protocol`);
+  const winnerValue = String(variant.value);
+
+  // Resolve the live state before prompting. If a previous run already closed
+  // the experiment, the question to answer is "is the flag right?", not "do you
+  // want to ship?" — and the answer comes from the instance.
+  const feature = await api.getFeature(config.projectId!, lock.featureId);
+  const option = feature.multivariate_options?.find((o: any) => o.key === winner);
+  if (!option) throw new Error(`variant ${winner} is missing from the flag`);
+
+  const before = await inspectShipped(api, config, envKey, lock);
+
+  if (before.experimentStatus === "created") {
+    console.log(`  ${ui.c.red("not started")} — run \`trial enroll\` before promoting\n`);
+    return 1;
+  }
+  if (before.experimentDecision === "control") {
+    throw new Error(
+      `the experiment is already closed with a control decision, so there is nothing to promote.\n` +
+        `  The flag's base value is "${before.flagValue}". Run \`trial rollback\` to finish restoring control.`,
+    );
+  }
+  if (before.experimentCompleted) {
+    if (before.flagValue === winnerValue) {
+      writeLock(config, protocol, envKey, {
+        ...lock,
+        status: "promoted",
+        promotedAt: lock.promotedAt ?? new Date().toISOString(),
+        winner,
+      });
+      console.log(
+        `  ${ui.c.green("already shipped")}  ${protocol.name} is closed and the flag serves ${ui.c.bold(winnerValue)}`,
+      );
+      console.log(`  ${ui.c.dim("nothing to change")}\n`);
+      return 0;
+    }
+
+    console.log(`  ${ui.c.yellow("resuming")}  the experiment is closed; finishing the flag update\n`);
+    await convergeFlag(api, config, lock, winnerValue, winner);
+    console.log(
+      `  ${ui.c.green("✓")} shipped — the experiment was already closed; the flag now serves ${winnerValue}\n`,
+    );
+    return 0;
+  }
 
   console.log(`  ${ui.c.dim("winner")}    ${ui.c.bold(winner)} → ${variant.value}`);
   console.log(`  ${ui.c.dim("control")}   ${protocol.flag.control.value}`);
@@ -780,27 +1216,80 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
     return 0;
   }
 
-  const feature = await api.getFeature(config.projectId!, lock.featureId);
-  const option = feature.multivariate_options?.find((o: any) => o.key === winner);
-  if (!option) throw new Error(`variant ${winner} is missing from the flag`);
+  // The approval is not a licence to ship evidence from five minutes ago.
+  // Re-read and re-decide immediately before the first write.
+  const fresh = await readout(api, protocol, envKey, lock.experimentId);
+  if (!fresh) throw new Error("results disappeared between approval and the write; nothing was changed");
+  const recheck = decide(protocol, fresh);
+  if (!recheck.promote || recheck.goalMetric?.treatment !== winner) {
+    console.log(`  ${ui.c.red("refused after approval")} — the evidence changed\n`);
+    for (const reason of recheck.reasons) console.log(`    ${ui.c.dim("·")} ${reason}`);
+    log.write({
+      actor: "agent",
+      action: "promote",
+      target: protocol.name,
+      decision: "refused",
+      reason: `evidence changed during approval: ${recheck.reasons.join("; ")}`,
+    });
+    console.log(`\n  ${ui.c.dim("nothing was changed. run trial promote again when the gate is open.")}\n`);
+    return 1;
+  }
+
+  // `feature` and `option` were resolved before the prompt; re-read them here so
+  // the write is based on the flag as it is now, not as it was before a human
+  // spent time reading the plan.
+  const liveFeature = await api.getFeature(config.projectId!, lock.featureId);
+  const liveOption = liveFeature.multivariate_options?.find((o: any) => o.key === winner);
+  if (!liveOption) throw new Error(`variant ${winner} disappeared from the flag; nothing was changed`);
 
   // Completing the experiment with `rollout_decision: variant` is Flagsmith's
   // own "roll the winner out" operation: it ends the split, applies the winning
   // value at 100% and releases the flag lock. Doing it by hand with a feature
   // PATCH leaves the experiment's rollout in place, which silently keeps
   // splitting traffic.
-  await api.call(
-    "POST",
-    `/environments/${envKey}/experiments/${lock.experimentId}/complete/`,
-    { rollout_decision: "variant", rollout_variant: option.id },
-  );
+  try {
+    await api.call(
+      "POST",
+      `/environments/${envKey}/experiments/${lock.experimentId}/complete/`,
+      { rollout_decision: "variant", rollout_variant: liveOption.id },
+    );
+  } catch (error: any) {
+    // A retry after a lost response is safe: the read-back below decides.
+    const after = await api.getExperiment(envKey, lock.experimentId).catch(() => null);
+    if (!after || after.status !== "completed") {
+      throw new Error(
+        `Flagsmith did not accept the rollout (${error?.message ?? error}) and the experiment is ` +
+          `${after ? `still "${after.status}"` : "in an unknown state"}.\n` +
+          `  Nothing was changed on the flag. Re-run \`trial promote\` — it converges from whatever state it finds.`,
+      );
+    }
+  }
+
+  // A 200 is not evidence. Read the state the instance reports back.
+  const closed = await inspectShipped(api, config, envKey, lock);
+  if (!closed.experimentCompleted) {
+    throw new Error(
+      `Flagsmith reports "${closed.experimentStatus}" after the completion request — the experiment is still ` +
+        `splitting traffic. The flag was not touched. Re-run \`trial promote\`; it converges from this state.`,
+    );
+  }
+  if (closed.experimentDecision && closed.experimentDecision !== "variant") {
+    throw new Error(
+      `Flagsmith closed the experiment with rollout_decision "${closed.experimentDecision}", not "variant" — ` +
+        `the winner was not rolled out. The flag was not touched. Run \`trial rollback\` to restore control.`,
+    );
+  }
+  if (closed.rolloutVariantId !== null && Number(closed.rolloutVariantId) !== Number(liveOption.id)) {
+    throw new Error(
+      `Flagsmith rolled out variant ${closed.rolloutVariantId}, not ${liveOption.id} (${winner}). ` +
+        `The flag was not touched. Check the experiment before retrying.`,
+    );
+  }
 
   // The experiment applies the winner through its rollout, which leaves the
   // flag's base value on control. Setting it too means `flag list` and a fresh
   // SDK both read the same thing, so the shipped state is unambiguous.
-  await api.updateFeature(config.projectId!, lock.featureId, {
-    initial_value: String(variant.value),
-  });
+  await convergeFlag(api, config, lock, winnerValue, winner);
 
   writeLock(config, protocol, envKey, {
     ...lock,
@@ -814,12 +1303,78 @@ async function cmdPromote(config: Config, file: string, flags: Flags): Promise<n
     action: "promote",
     target: protocol.name,
     decision: "applied",
-    detail: { winner, value: variant.value, rollout: 100 },
+    detail: { winner, value: winnerValue, rollout: 100 },
   });
 
-  console.log(`  ${ui.c.green("✓")} shipped — the flag now serves ${variant.value} to everyone\n`);
+  console.log(`  ${ui.c.green("✓")} shipped — the flag now serves ${winnerValue} to everyone\n`);
   console.log(`  ${ui.c.dim("rollback")}  trial rollback\n`);
   return 0;
+}
+
+type ShippedState = {
+  experimentStatus: string;
+  experimentCompleted: boolean;
+  experimentDecision: string | null;
+  rolloutVariantId: number | string | null;
+  flagValue: string | null;
+};
+
+/**
+ * Read, never assume.
+ *
+ * Promotion is two writes to two resources, so "did it work?" is a question
+ * about the instance, not about the return value of either call.
+ */
+async function inspectShipped(
+  api: ReturnType<typeof createApi>,
+  config: Config,
+  envKey: string,
+  lock: Record<string, any>,
+): Promise<ShippedState> {
+  const experiment = await api.getExperiment(envKey, lock.experimentId);
+  const feature = await api.getFeature(config.projectId!, lock.featureId);
+  const rollout = experiment.rollout_variant;
+  return {
+    experimentStatus: String(experiment.status ?? ""),
+    experimentCompleted: experiment.status === "completed",
+    experimentDecision: experiment.rollout_decision ?? null,
+    rolloutVariantId:
+      rollout && typeof rollout === "object" ? (rollout.id ?? null) : (rollout ?? null),
+    flagValue: feature.initial_value === undefined ? null : String(feature.initial_value),
+  };
+}
+
+/**
+ * Set the flag's base value and prove it.
+ *
+ * If the write lands but the read-back disagrees, the operator is told exactly
+ * which half is done and which command finishes it — never "shipped".
+ */
+async function convergeFlag(
+  api: ReturnType<typeof createApi>,
+  config: Config,
+  lock: Record<string, any>,
+  value: string,
+  label: string,
+): Promise<void> {
+  try {
+    await api.updateFeature(config.projectId!, lock.featureId, { initial_value: value });
+  } catch (error: any) {
+    throw new Error(
+      `the experiment is closed and its rollout serves ${value}, but the flag's base value could not be ` +
+        `updated (${error?.message ?? error}).\n` +
+        `  The experiment is already done, so this is safe to retry: run \`trial promote\` again to finish\n` +
+        `  (${label}), or \`trial rollback\` to restore control.`,
+    );
+  }
+
+  const after = await api.getFeature(config.projectId!, lock.featureId);
+  if (String(after.initial_value) !== value) {
+    throw new Error(
+      `the flag's base value is "${after.initial_value}", not "${value}" after the update. ` +
+        `The experiment is closed; run \`trial promote\` again to finish, or \`trial rollback\` to restore control.`,
+    );
+  }
 }
 
 // ------------------------------------------------------------ rollback
@@ -829,6 +1384,7 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
   const lock = await lockFor(api, config, protocol, envKey);
+  requireUnchanged(config, protocol, envKey, lock);
 
   ui.header("trial · rollback", protocol.name);
   console.log(`  ${ui.c.dim("restore")}  control ${protocol.flag.control.value} for 100% of identities\n`);
@@ -844,46 +1400,94 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
 
   // A running or paused experiment overrides the feature's base value, so
   // editing the feature alone leaves the treatment live while reporting
-  // success. Close the experiment with a control decision first.
+  // success. Close the experiment with a control decision first — and if that
+  // fails, stop. Continuing past it would be the exact false success this
+  // project exists to prevent.
   const experiment = await api.getExperiment(envKey, lock.experimentId);
   let closedViaExperiment = false;
   if (experiment.status === "running" || experiment.status === "paused") {
-    try {
-      await api.call(
-        "POST",
-        `/environments/${envKey}/experiments/${lock.experimentId}/complete/`,
-        { rollout_decision: "control" },
-      );
-      closedViaExperiment = true;
-    } catch (error: any) {
-      console.log(
-        `  ${ui.c.yellow("note")} could not close the experiment (${error?.status ?? "?"}); editing the flag directly`,
+    await api.call(
+      "POST",
+      `/environments/${envKey}/experiments/${lock.experimentId}/complete/`,
+      { rollout_decision: "control" },
+    );
+    const closed = await api.getExperiment(envKey, lock.experimentId);
+    if (closed.status !== "completed") {
+      throw new Error(
+        `Flagsmith reports "${closed.status}" after the rollback request — the experiment is still ` +
+          `overriding the flag. Nothing further was changed.`,
       );
     }
+    if (closed.rollout_decision && closed.rollout_decision !== "control") {
+      throw new Error(
+        `Flagsmith closed the experiment with rollout_decision "${closed.rollout_decision}", not "control". ` +
+          `Nothing further was changed; check the flag before retrying.`,
+      );
+    }
+    closedViaExperiment = true;
   }
 
-  // Belt and braces: restore the base value and take the variant's weight to
+  // Belt and braces: restore the base value and take the winner's weight to
   // zero, which also covers an experiment that was already completed.
   const feature = await api.getFeature(config.projectId!, lock.featureId);
-  const winner = lock.winner as string | undefined;
+  const winner = (lock.winner as string | undefined) ?? protocol.flag.variants[0]?.key;
   const option = feature.multivariate_options?.find((o: any) => o.key === winner);
-  if (option) {
-    await api.call(
-      "PUT",
-      `/projects/${config.projectId}/features/${lock.featureId}/mv-options/${option.id}/`,
-      {
+
+  const controlValue = String(protocol.flag.control.value);
+  const alreadyRestored =
+    feature.initial_value !== undefined &&
+    String(feature.initial_value) === controlValue &&
+    (!option || Number(option.default_percentage_allocation) === 0) &&
+    experiment.status === "completed";
+
+  if (alreadyRestored) {
+    writeLock(config, protocol, envKey, { ...lock, status: "rolled_back" });
+    console.log(`  ${ui.c.green("already rolled back")}  control ${controlValue} is live and ${winner} carries 0%`);
+    console.log(`  ${ui.c.dim("nothing to change")}\n`);
+    return 0;
+  }
+
+  // Every step below is safe to repeat. A failure names the half that is done
+  // and the command that finishes the other half — never "rolled back".
+  if (option && Number(option.default_percentage_allocation) !== 0) {
+    try {
+      await api.updateMvOption(config.projectId!, lock.featureId, option.id, {
         id: option.id,
         feature: lock.featureId,
         type: option.type,
         string_value: option.string_value,
         key: option.key,
         default_percentage_allocation: 0,
-      },
+      });
+    } catch (error: any) {
+      throw new Error(
+        `the experiment is closed but ${winner}'s allocation could not be set to 0 ` +
+          `(${error?.message ?? error}).\n  Re-run \`trial rollback\` — it is safe to repeat.`,
+      );
+    }
+  }
+
+  try {
+    await api.updateFeature(config.projectId!, lock.featureId, { initial_value: controlValue });
+  } catch (error: any) {
+    throw new Error(
+      `${winner} is at 0% but the flag's base value could not be set to control "${controlValue}" ` +
+        `(${error?.message ?? error}).\n  Re-run \`trial rollback\` — it is safe to repeat.`,
     );
   }
-  await api.updateFeature(config.projectId!, lock.featureId, {
-    initial_value: String(protocol.flag.control.value),
-  });
+
+  // Verify all of it, not just the last call.
+  const restored = await api.getFeature(config.projectId!, lock.featureId);
+  const restoredWinner = restored.multivariate_options?.find((o: any) => o.key === winner);
+  const baseOk = String(restored.initial_value) === controlValue;
+  const allocationOk = !restoredWinner || Number(restoredWinner.default_percentage_allocation) === 0;
+  if (!baseOk || !allocationOk) {
+    throw new Error(
+      `rollback did not fully take: base value is "${restored.initial_value}" (want "${controlValue}") and ` +
+        `${winner} carries ${restoredWinner?.default_percentage_allocation ?? "?"}% (want 0%).\n` +
+        `  Re-run \`trial rollback\` — it is safe to repeat — or fix the flag in the dashboard.`,
+    );
+  }
 
   writeLock(config, protocol, envKey, {
     ...lock,
@@ -898,13 +1502,19 @@ async function cmdRollback(config: Config, file: string, flags: Flags): Promise<
     target: protocol.name,
     decision: "applied",
     detail: {
-      restored: protocol.flag.control.value,
+      restored: controlValue,
       closedExperiment: closedViaExperiment,
       previousStatus: experiment.status,
     },
   });
 
   console.log(`  ${ui.c.green("✓")} rolled back — control is live for everyone\n`);
+  if (experiment.status === "completed" && experiment.rollout_decision === "variant") {
+    console.log(
+      `  ${ui.c.dim(`note: the closed experiment still records rollout_decision="${experiment.rollout_decision}".`)}\\n` +
+        `  ${ui.c.dim("The flag and the SDK now serve control; the experiment record is history and stays as it was.")}\\n`,
+    );
+  }
   return 0;
 }
 
@@ -915,6 +1525,7 @@ async function cmdAbort(config: Config, file: string, flags: Flags): Promise<num
   const api = createApi({ apiUrl: config.apiUrl, token: config.token });
   const protocol = loadProtocol(file);
   const lock = await lockFor(api, config, protocol, envKey);
+  requireUnchanged(config, protocol, envKey, lock);
 
   const approved = await confirm("stop the experiment", {
     yes: Boolean(flags.yes),
@@ -923,6 +1534,12 @@ async function cmdAbort(config: Config, file: string, flags: Flags): Promise<num
   if (!approved) return 0;
 
   await api.call("POST", `/environments/${envKey}/experiments/${lock.experimentId}/pause/`, {});
+  const after = await api.getExperiment(envKey, lock.experimentId);
+  if (after.status !== "paused") {
+    throw new Error(
+      `Flagsmith reports "${after.status}" after the pause request — traffic may still be running`,
+    );
+  }
   writeLock(config, protocol, envKey, { ...lock, status: "paused" });
   audit(config).write({
     actor: "agent",
@@ -1054,6 +1671,8 @@ async function main() {
       process.exit(await cmdPlan(config, protocols(config, positional), flags));
     case "apply":
       process.exit(await cmdApply(config, protocols(config, positional), flags));
+    case "approve":
+      process.exit(await cmdApprove(config, oneProtocol(config, positional), flags));
     case "enroll":
       process.exit(await cmdEnroll(config, oneProtocol(config, positional), flags));
     case "simulate":
@@ -1081,6 +1700,7 @@ async function main() {
   ${ui.c.dim("lifecycle")}
     trial plan      [file …]   validate, scan the code, diff against the live environment
     trial apply     [file …]   create the flag, variants, metrics and experiment   ${ui.c.dim("--yes")}
+    trial approve              record that this file is the approved protocol      ${ui.c.dim("--yes")}
     trial enroll               start traffic; the flag locks                     ${ui.c.dim("--yes")}
     trial simulate             drive synthetic identities through the real SDK
     trial readout              exposures, lift, credible interval, chance to win

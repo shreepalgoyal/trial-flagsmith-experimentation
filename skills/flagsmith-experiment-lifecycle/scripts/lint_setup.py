@@ -22,8 +22,19 @@ SOURCE_SUFFIXES = {
 }
 SKIP_DIRS = {
     "node_modules", "dist", "build", ".git", ".next", "coverage",
-    ".venv", "venv", "__pycache__", "target", "vendor",
+    ".venv", "venv", "__pycache__", "target", "vendor", "site-packages",
 }
+
+def _skipped(part: str, extra_skip: set[str]) -> bool:
+    """Vendored code and tool caches are not this app's instrumentation.
+
+    Hidden directories are skipped wholesale: they hold local virtualenvs,
+    agent scratch space and caches, and scanning them produced hundreds of
+    false "hardcoded key" hits on Python stdlib type names.
+    """
+    if part in SKIP_DIRS or part in extra_skip:
+        return True
+    return part.startswith(".")
 
 # Calls that record an exposure. A plain flag read does not.
 EXPOSURE_CALLS = re.compile(
@@ -68,7 +79,7 @@ def collect(root: Path, extra_skip: set[str]) -> list[Path]:
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix not in SOURCE_SUFFIXES:
             continue
-        if any(part in SKIP_DIRS or part in extra_skip for part in path.parts):
+        if any(_skipped(part, extra_skip) for part in path.parts):
             continue
         files.append(path)
     return files

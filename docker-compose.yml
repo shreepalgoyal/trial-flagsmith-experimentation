@@ -57,7 +57,10 @@ services:
     environment:
       <<: *flagsmith-env
     ports:
-      - 8000:8000
+      # Localhost only. This instance is seeded with a knowable demo password
+      # (`TrialDevPassword123!`) and a full-management API key; publishing it on
+      # every interface would put an admin console on the local network.
+      - 127.0.0.1:8000:8000
     depends_on:
       migrate-db:
         condition: service_completed_successfully
@@ -88,7 +91,7 @@ services:
         VITE_FLAGSMITH_EVENTS_URL: http://localhost:8000/api/
     profiles: ['demo']
     ports:
-      - 5173:80
+      - 127.0.0.1:5173:80
     depends_on:
       flagsmith:
         condition: service_healthy

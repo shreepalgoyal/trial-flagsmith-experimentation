@@ -1,5 +1,13 @@
 import type { Api, Json } from "./api.ts";
-import { infer, requiredSampleSize, detectableEffect, type ArmStats, type Inference } from "./stats.ts";
+import {
+  infer,
+  requiredSampleSize,
+  detectableEffect,
+  srmCheck,
+  type ArmStats,
+  type Inference,
+  type Srm,
+} from "./stats.ts";
 import type { Protocol } from "./protocol.ts";
 
 export type MetricReadout = {
@@ -25,8 +33,11 @@ export type Readout = {
   metrics: MetricReadout[];
   totalExposed: number;
   staleSeconds: number | null;
-  /** Sample-ratio-mismatch p-value; low means the split itself is suspect. */
-  srmPValue: number | null;
+  /** Sample-ratio-mismatch test; null means the split could not be verified. */
+  srm: Srm | null;
+  srmSource: "engine" | "local" | null;
+  /** Why the split could not be verified, when `srm` is null. */
+  srmProblem: string | null;
 };
 
 export type RefreshOutcome = {
@@ -140,13 +151,22 @@ export async function readout(
     const controlStats = armsStats[controlVariant];
     const treatmentStats = armsStats[treatment];
 
+    // The engine is authoritative when it returns a complete inference. A
+    // partial one (a win probability with no interval, a NaN lift) is not
+    // evidence, so it is discarded rather than padded with zeros.
     let inference: Inference | null = null;
     const engineInference = metric.inference?.[treatment];
-    if (engineInference && typeof engineInference.chance_to_win === "number") {
+    const engineNumbers = [
+      engineInference?.chance_to_win,
+      engineInference?.lift,
+      engineInference?.ci_low,
+      engineInference?.ci_high,
+    ];
+    if (engineNumbers.every((n) => typeof n === "number" && Number.isFinite(n))) {
       inference = {
         chanceToWin: engineInference.chance_to_win,
-        lift: engineInference.lift ?? 0,
-        interval: [engineInference.ci_low ?? 0, engineInference.ci_high ?? 0],
+        lift: engineInference.lift,
+        interval: [engineInference.ci_low, engineInference.ci_high],
         source: "engine",
       };
     } else if (controlStats && treatmentStats) {
@@ -185,6 +205,53 @@ export async function readout(
   const asOf = results?.results?.as_of ?? null;
   const staleSeconds = asOf ? Math.round((Date.now() - new Date(asOf).getTime()) / 1000) : null;
 
+  // SRM: trust the engine when it actually returns a number, otherwise compute
+  // the same chi-square test from the exposure counts. A missing p-value is
+  // never treated as a healthy split — see `decide`.
+  const allocation: Record<string, number> = {};
+  const declared = protocol.flag.variants.reduce((sum, v) => sum + v.allocation, 0);
+  allocation[controlVariant] = Math.max(0, 100 - declared);
+  for (const variant of protocol.flag.variants) allocation[variant.key] = variant.allocation;
+
+  // The exposure series and the goal metric's `n` are two independent counts of
+  // the same population. If they disagree, one of them is wrong and the split
+  // test would be measuring the wrong denominator — so that is a refusal, not a
+  // footnote. In particular this catches raw event counts leaking into a test
+  // that is supposed to count randomized identities.
+  let consistency: string | null = null;
+  const goalMetric = metricReadouts.find((m) => m.role === "goal");
+  if (goalMetric) {
+    const exposureTotal = Object.values(exposures).reduce((a, b) => a + b, 0);
+    const metricTotal = Object.values(goalMetric.arms).reduce((sum, arm) => sum + (arm.n ?? 0), 0);
+    if (exposureTotal > 0 && metricTotal > 0 && exposureTotal !== metricTotal) {
+      consistency =
+        `the exposure series counts ${exposureTotal} identities but the goal metric counts ${metricTotal} — ` +
+        `one of them is not a per-identity count, so the split cannot be verified`;
+    }
+  }
+
+  const check = srmCheck(exposures, allocation);
+  const engineSrm = payload.srm_p_value;
+  let srm: Srm | null = null;
+  let srmSource: "engine" | "local" | null = null;
+  let srmProblem: string | null = consistency ?? check.problem;
+
+  if (typeof engineSrm === "number" && Number.isFinite(engineSrm) && !consistency) {
+    srm = {
+      pValue: engineSrm,
+      chiSquare: check.srm?.chiSquare ?? 0,
+      degreesOfFreedom: check.srm?.degreesOfFreedom ?? Math.max(1, arms.length - 1),
+      expected: check.srm?.expected ?? {},
+      observed: check.srm?.observed ?? exposures,
+    };
+    srmSource = "engine";
+    srmProblem = null;
+  } else if (check.srm && !consistency) {
+    srm = check.srm;
+    srmSource = "local";
+    srmProblem = null;
+  }
+
   return {
     experimentId,
     experimentName: experiment.name,
@@ -195,7 +262,9 @@ export async function readout(
     metrics: metricReadouts,
     totalExposed: Object.values(exposures).reduce((a, b) => a + b, 0),
     staleSeconds,
-    srmPValue: payload.srm_p_value ?? null,
+    srm,
+    srmSource,
+    srmProblem,
   };
 }
 
@@ -205,18 +274,46 @@ export type Decision = {
   goalMetric: MetricReadout | null;
 };
 
+/** Results stop changing once the experiment is closed, so age cannot hurt them. */
+const FINAL_STATUSES = new Set(["completed", "stopped", "stopped_for_maintenance"]);
+const DEFAULT_MAX_RESULT_AGE_SECONDS = 86_400;
+const DEFAULT_SRM_THRESHOLD = 0.001;
+const DEFAULT_GUARDRAIL_ABSOLUTE = 0.005;
+const DEFAULT_GUARDRAIL_RELATIVE = 0.1;
+
 /**
  * The refusal gate.
  *
- * Promotion is allowed only when the goal metric has cleared the operator's
- * confidence threshold, the credible interval excludes zero, there is enough
- * data, and no guardrail is trending the wrong way. This is deliberately
- * strict: an agent that ships a losing variant is worse than one that says no.
+ * Promotion is allowed only when every one of these holds:
+ *
+ *   - there is exactly one treatment arm, so the comparison is unambiguous
+ *   - the goal metric has a complete inference from a trustworthy source
+ *   - the chance to win clears the protocol's threshold
+ *   - the credible interval does not point at the variant being worse
+ *   - both arms clear the minimum exposure count
+ *   - the sample-ratio-mismatch test ran and found the split healthy
+ *   - the results are current (or the experiment is closed and final)
+ *   - every declared guardrail has enough observations and has not regressed
+ *
+ * Any missing evidence is a refusal, not a pass. An agent that ships a losing
+ * variant is worse than one that says no, so this function is deliberately
+ * paranoid: it cannot be talked out of a missing guardrail or a stale result.
  */
-export function decide(protocol: Protocol, readout: Readout): Decision {
+export function decide(protocol: Protocol, readout: Readout, now = Date.now()): Decision {
   const reasons: string[] = [];
   const goal = readout.metrics.find((m) => m.role === "goal") ?? null;
-  const minChance = protocol.decision?.min_chance_to_win ?? 0.95;
+  const decision = protocol.decision ?? {};
+  const minChance = decision.min_chance_to_win ?? 0.95;
+  const minExposures = decision.min_exposures_per_arm ?? 0;
+
+  // --- experiment shape ------------------------------------------------
+  const controlArm = goal?.control ?? "control";
+  const treatmentArms = readout.arms.filter((arm) => arm !== controlArm);
+  if (treatmentArms.length > 1) {
+    reasons.push(
+      `${treatmentArms.length} treatment arms (${treatmentArms.join(", ")}) — Trial compares one treatment at a time`,
+    );
+  }
 
   if (!goal) {
     return { promote: false, reasons: ["no goal metric in the results"], goalMetric: null };
@@ -227,11 +324,7 @@ export function decide(protocol: Protocol, readout: Readout): Decision {
 
   const { chanceToWin, interval } = goal.inference;
 
-  // Flagsmith recommends a rollout when the chance to beat control reaches
-  // 95% (see the statistics glossary), so that is the primary rule here. The
-  // interval is reported as evidence rather than used as a second, stricter
-  // gate — a two-sided interval crossing zero while the one-sided probability
-  // clears 95% is the normal shape of a modest win, not a contradiction.
+  // --- the effect ------------------------------------------------------
   if (chanceToWin < minChance) {
     reasons.push(
       `chance to win ${(chanceToWin * 100).toFixed(1)}% is below the ${(minChance * 100).toFixed(0)}% threshold`,
@@ -243,42 +336,112 @@ export function decide(protocol: Protocol, readout: Readout): Decision {
     );
   }
   if (!goal.enoughData) {
-    const min = protocol.decision?.min_exposures_per_arm ?? 0;
-    reasons.push(`fewer than ${min} exposures on an arm`);
+    reasons.push(`fewer than ${minExposures} exposures on an arm`);
   }
-  if (protocol.decision?.require_guardrails_clear !== false) {
-    for (const guardrail of readout.metrics.filter((m) => m.role === "guardrail")) {
+
+  // --- the split -------------------------------------------------------
+  const srmThreshold = decision.srm_p_value_threshold ?? DEFAULT_SRM_THRESHOLD;
+  if (!readout.srm) {
+    reasons.push(
+      readout.srmProblem
+        ? `the exposure split could not be verified: ${readout.srmProblem}`
+        : "the exposure split could not be verified (no SRM test)",
+    );
+  } else if (readout.srm.pValue < srmThreshold) {
+    reasons.push(
+      `sample ratio mismatch: p=${readout.srm.pValue.toFixed(4)} is below ${srmThreshold} — the arms did not receive the declared allocation`,
+    );
+  }
+
+  // --- freshness -------------------------------------------------------
+  const maxAge = decision.max_result_age_seconds ?? DEFAULT_MAX_RESULT_AGE_SECONDS;
+  const stamped = readout.asOf ? Date.parse(readout.asOf) : Number.NaN;
+  if (!Number.isFinite(stamped)) {
+    reasons.push("results carry no valid timestamp, so freshness cannot be checked");
+  } else if (!FINAL_STATUSES.has(readout.status)) {
+    const ageSeconds = Math.max(0, Math.round((now - stamped) / 1000));
+    if (ageSeconds > maxAge) {
+      reasons.push(
+        `results are ${formatAge(ageSeconds)} old (max ${formatAge(maxAge)} while the experiment is ${readout.status}) — run \`trial readout\` to refresh`,
+      );
+    }
+  }
+
+  // --- guardrails ------------------------------------------------------
+  if (decision.require_guardrails_clear !== false) {
+    for (const spec of protocol.guardrails ?? []) {
+      const guardrail = readout.metrics.find((m) => m.name === spec.name);
+      if (!guardrail) {
+        reasons.push(`guardrail ${spec.name} has no results — cannot verify`);
+        continue;
+      }
+
       const treatment = guardrail.arms[guardrail.treatment];
       const control = guardrail.arms[guardrail.control];
-      if (!treatment || !control || control.n === 0) continue;
+      if (!treatment || !control) {
+        reasons.push(`guardrail ${spec.name} is missing an arm — cannot verify`);
+        continue;
+      }
+      if (
+        !Number.isFinite(treatment.n) ||
+        !Number.isFinite(control.n) ||
+        !Number.isFinite(treatment.sum) ||
+        !Number.isFinite(control.sum)
+      ) {
+        reasons.push(`guardrail ${spec.name} has invalid counts — cannot verify`);
+        continue;
+      }
+      if (treatment.n <= 0 || control.n <= 0) {
+        reasons.push(
+          `guardrail ${spec.name} has no observations on ${treatment.n <= 0 ? guardrail.treatment : guardrail.control}`,
+        );
+        continue;
+      }
+      if (control.n < minExposures || treatment.n < minExposures) {
+        reasons.push(
+          `guardrail ${spec.name} has fewer than ${minExposures} exposures on an arm`,
+        );
+        continue;
+      }
+
       const treatmentRate = treatment.sum / treatment.n;
       const controlRate = control.sum / control.n;
       const absoluteRise = treatmentRate - controlRate;
-      // A relative rise off a zero baseline is infinite, so a guardrail needs
-      // both a proportional move and an absolute one to count as a regression.
-      const MIN_ABSOLUTE_RISE = 0.005; // half a percentage point
+      const absoluteTolerance = decision.guardrail_absolute_tolerance ?? DEFAULT_GUARDRAIL_ABSOLUTE;
+      const relativeTolerance = decision.guardrail_relative_tolerance ?? DEFAULT_GUARDRAIL_RELATIVE;
+
+      // A relative rise off a zero baseline is infinite, so a regression must
+      // clear both a proportional and an absolute bar. Both are declared in the
+      // protocol; neither is a magic number buried in this function.
       if (
-        guardrail.direction === "not_increase" &&
-        treatmentRate > controlRate * 1.1 &&
-        absoluteRise > MIN_ABSOLUTE_RISE
+        spec.direction === "not_increase" &&
+        absoluteRise > absoluteTolerance &&
+        treatmentRate > controlRate * (1 + relativeTolerance)
       ) {
         reasons.push(
-          `guardrail ${guardrail.name} rose ${(treatmentRate * 100).toFixed(2)}% vs ${(controlRate * 100).toFixed(2)}% on control`,
+          `guardrail ${spec.name} rose ${(treatmentRate * 100).toFixed(2)}% vs ${(controlRate * 100).toFixed(2)}% on control`,
         );
       }
       if (
-        guardrail.direction === "not_decrease" &&
-        treatmentRate < controlRate * 0.9 &&
-        -absoluteRise > MIN_ABSOLUTE_RISE
+        spec.direction === "not_decrease" &&
+        -absoluteRise > absoluteTolerance &&
+        controlRate > treatmentRate * (1 + relativeTolerance)
       ) {
         reasons.push(
-          `guardrail ${guardrail.name} fell ${(treatmentRate * 100).toFixed(2)}% vs ${(controlRate * 100).toFixed(2)}% on control`,
+          `guardrail ${spec.name} fell ${(treatmentRate * 100).toFixed(2)}% vs ${(controlRate * 100).toFixed(2)}% on control`,
         );
       }
     }
   }
 
   return { promote: reasons.length === 0, reasons, goalMetric: goal };
+}
+
+function formatAge(seconds: number): string {
+  if (seconds < 120) return `${Math.round(seconds)}s`;
+  if (seconds < 7200) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 172800) return `${(seconds / 3600).toFixed(1)}h`;
+  return `${(seconds / 86400).toFixed(1)}d`;
 }
 
 export function planningSummary(protocol: Protocol) {

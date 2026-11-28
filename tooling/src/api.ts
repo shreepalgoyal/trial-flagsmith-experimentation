@@ -108,12 +108,29 @@ export function createApi({ apiUrl, token }: ApiOptions) {
       });
     },
 
+    async updateMvOption(
+      projectId: number,
+      featureId: number,
+      optionId: number,
+      body: Json,
+    ): Promise<Json> {
+      return call(
+        "PUT",
+        `/projects/${projectId}/features/${featureId}/mv-options/${optionId}/`,
+        body,
+      );
+    },
+
     async listMetrics(envKey: string): Promise<Json[]> {
       return asList(await get(`/environments/${envKey}/experiment-metrics/`));
     },
 
     async createMetric(envKey: string, body: Json): Promise<Json> {
       return post(`/environments/${envKey}/experiment-metrics/`, body);
+    },
+
+    async updateMetric(envKey: string, id: number, body: Json): Promise<Json> {
+      return patch(`/environments/${envKey}/experiment-metrics/${id}/`, body);
     },
 
     async listExperiments(envKey: string): Promise<Json[]> {

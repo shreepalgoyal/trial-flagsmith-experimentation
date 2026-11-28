@@ -45,12 +45,21 @@ decision:
   min_chance_to_win: 0.95              # gate for promote
   min_exposures_per_arm: 1000
   require_guardrails_clear: true
+  srm_p_value_threshold: 0.001         # a skewed split blocks promotion
+  max_result_age_seconds: 86400        # while the experiment is still open
+  guardrail_absolute_tolerance: 0.005  # half a percentage point
+  guardrail_relative_tolerance: 0.1    # plus a 10% relative rise
+  target_lift: 0.1                     # business target, reported not used as the gate
 
 code:
   paths: [src]                         # scanned to confirm instrumentation
 ```
 
 ## Fields that catch people out
+
+**Exactly one treatment variant.** Trial compares one treatment against
+control. Two treatment arms are rejected at validation rather than silently
+analysing the first one — split them into separate protocols instead.
 
 **`flag.variants[].key`** — required. Flagsmith attributes an exposure by the
 variation's label. A variation created without one records nothing, and the
@@ -84,3 +93,18 @@ and cannot tell you that nothing emits your event.
 `trial plan` prints the per-arm sample needed to detect a +15% relative change
 at 80% power from a 4.2% baseline. Under-powered experiments produce
 "inconclusive", which is not the same as "no effect".
+
+## What `plan` compares
+
+The diff is not a summary. Anything it reports as `update` is a change `apply`
+will actually make:
+
+- variant `string_value` and `default_percentage_allocation`
+- the flag's control (`initial_value`) and `default_enabled`
+- metric `aggregation`, `direction` and `definition.event`
+- the experiment's `hypothesis` and `rollout_percentage`
+
+A variant that exists live but is not declared in the protocol is reported, and
+`apply` refuses to delete it. Removing a variation changes who sees what, so
+that has to be somebody's explicit decision rather than a side effect of an
+apply.

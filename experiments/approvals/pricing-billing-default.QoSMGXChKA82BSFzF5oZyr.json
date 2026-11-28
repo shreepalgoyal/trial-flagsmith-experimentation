@@ -1,0 +1,11 @@
+{
+  "protocol": "24adddb80c4c52f3dfbb0de029b263692337b0c36a610887bf0b719dcf9e06b4",
+  "name": "pricing-billing-default",
+  "environment": "QoSMGXChKA82BSFzF5oZyr",
+  "environmentLabel": "Production",
+  "approvedAt": "2026-11-28T20:36:53.893Z",
+  "experimentId": 1,
+  "featureId": 2,
+  "approvedBy": "shreepalgoyal",
+  "approvedVia": "trial approve --yes"
+}

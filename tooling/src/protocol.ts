@@ -35,6 +35,16 @@ export type Protocol = {
     min_chance_to_win?: number;
     min_exposures_per_arm?: number;
     require_guardrails_clear?: boolean;
+    /** p-value below which a sample-ratio mismatch blocks promotion. */
+    srm_p_value_threshold?: number;
+    /** Maximum age of a result set while the experiment is still open. */
+    max_result_age_seconds?: number;
+    /** Absolute rise a guardrail may show before it counts as a regression. */
+    guardrail_absolute_tolerance?: number;
+    /** Relative rise a guardrail may show before it counts as a regression. */
+    guardrail_relative_tolerance?: number;
+    /** Pre-declared business target. Reported, never used as the gate. */
+    target_lift?: number;
   };
   code?: { paths?: string[] };
 };
@@ -107,6 +117,13 @@ export function validate(protocol: Protocol): Finding[] {
   if (!Array.isArray(flag?.variants) || flag.variants.length === 0) {
     error("flag.variants", "an experiment needs at least one variant");
   } else {
+    if (flag.variants.length > 1) {
+      error(
+        "flag.variants",
+        `${flag.variants.length} treatment variants — Trial compares one treatment against control`,
+        "split the experiment into one protocol per variant; analysing only the first would be a silent error",
+      );
+    }
     const seen = new Set<string>();
     let total = 0;
     for (const [index, variant] of flag.variants.entries()) {
@@ -126,8 +143,12 @@ export function validate(protocol: Protocol): Finding[] {
       }
       seen.add(variant.key ?? "");
       if (variant.value === undefined) error(where, "variant needs a value");
+      if (variant.value === flag.control?.value) {
+        error(where, "variant value is identical to control — nothing changes for visitors");
+      }
       if (
         typeof variant.allocation !== "number" ||
+        !Number.isFinite(variant.allocation) ||
         variant.allocation <= 0 ||
         variant.allocation > 100
       ) {
@@ -152,18 +173,55 @@ export function validate(protocol: Protocol): Finding[] {
   }
 
   // --- metrics ----------------------------------------------------------
+  const allMetrics = [protocol.metric, ...(protocol.secondary_metrics ?? []), ...(protocol.guardrails ?? [])]
+    .filter(Boolean);
+  const metricNames = new Set<string>();
+  for (const [index, spec] of allMetrics.entries()) {
+    const where = index === 0 ? "metric" : `metrics[${index - 1}]`;
+    if (!spec.name) {
+      error(`${where}.name`, "every metric needs a name");
+      continue;
+    }
+    if (metricNames.has(spec.name)) {
+      error(`${where}.name`, `duplicate metric name ${spec.name}`);
+    }
+    metricNames.add(spec.name);
+    if (!spec.event) {
+      error(`${where}.event`, "metric needs an event name");
+    } else if (!SNAKE.test(spec.event)) {
+      error(`${where}.event`, `${spec.event} is not snake_case — event names are case-sensitive`);
+    }
+    if (!spec.aggregation || !AGGREGATIONS.includes(spec.aggregation)) {
+      error(`${where}.aggregation`, `expected one of ${AGGREGATIONS.join(", ")}`);
+    }
+    if (!spec.direction || !DIRECTIONS.includes(spec.direction)) {
+      error(`${where}.direction`, `expected one of ${DIRECTIONS.join(", ")}`);
+    }
+  }
+
   const metric = protocol.metric;
   if (!metric?.name) error("metric.name", "primary metric is required");
-  if (!metric?.event) {
-    error("metric.event", "metric needs an event name");
-  } else if (!SNAKE.test(metric.event)) {
-    error("metric.event", `${metric.event} is not snake_case — event names are case-sensitive`);
+  if (metric?.direction === "not_increase" || metric?.direction === "not_decrease") {
+    error(
+      "metric.direction",
+      "the goal metric must be up, down or informational — guardrail directions gate a shipment, they do not measure one",
+    );
   }
-  if (metric?.aggregation && !AGGREGATIONS.includes(metric.aggregation)) {
-    error("metric.aggregation", `expected one of ${AGGREGATIONS.join(", ")}`);
-  }
-  if (metric?.direction && !DIRECTIONS.includes(metric.direction)) {
-    error("metric.direction", `expected one of ${DIRECTIONS.join(", ")}`);
+  for (const [index, guardrail] of (protocol.guardrails ?? []).entries()) {
+    if (!guardrail?.name) continue;
+    if (guardrail.direction !== "not_increase" && guardrail.direction !== "not_decrease") {
+      error(
+        `guardrails[${index}].direction`,
+        "a guardrail must be not_increase or not_decrease — otherwise it cannot fail",
+      );
+    }
+    if (guardrail.aggregation === "sum" || guardrail.aggregation === "mean") {
+      warn(
+        `guardrails[${index}].aggregation`,
+        "a summed or averaged guardrail is compared as a rate here",
+        "use occurrence for a share of visitors",
+      );
+    }
   }
   if (!protocol.guardrails || protocol.guardrails.length === 0) {
     warn(
@@ -175,21 +233,70 @@ export function validate(protocol: Protocol): Finding[] {
 
   // --- rollout / decision ----------------------------------------------
   const rollout = protocol.rollout?.percentage;
-  if (typeof rollout !== "number" || rollout <= 0 || rollout > 100) {
+  if (typeof rollout !== "number" || !Number.isFinite(rollout) || rollout <= 0 || rollout > 100) {
     error("rollout.percentage", "rollout must be between 1 and 100");
   }
   const decision = protocol.decision ?? {};
   if (decision.min_chance_to_win !== undefined) {
-    if (decision.min_chance_to_win < 0.5 || decision.min_chance_to_win > 0.999) {
+    if (
+      !Number.isFinite(decision.min_chance_to_win) ||
+      decision.min_chance_to_win < 0.5 ||
+      decision.min_chance_to_win > 0.999
+    ) {
       error("decision.min_chance_to_win", "must be between 0.5 and 0.999");
     }
   }
-  if (
-    decision.min_exposures_per_arm !== undefined &&
-    decision.min_exposures_per_arm < 1
-  ) {
-    error("decision.min_exposures_per_arm", "must be at least 1");
+  if (decision.min_exposures_per_arm !== undefined) {
+    if (
+      !Number.isInteger(decision.min_exposures_per_arm) ||
+      decision.min_exposures_per_arm < 1
+    ) {
+      error("decision.min_exposures_per_arm", "must be a whole number, at least 1");
+    }
   }
+  if (decision.srm_p_value_threshold !== undefined) {
+    if (
+      !Number.isFinite(decision.srm_p_value_threshold) ||
+      decision.srm_p_value_threshold <= 0 ||
+      decision.srm_p_value_threshold >= 0.5
+    ) {
+      error("decision.srm_p_value_threshold", "must be greater than 0 and below 0.5");
+    }
+  }
+  if (decision.max_result_age_seconds !== undefined) {
+    if (
+      !Number.isFinite(decision.max_result_age_seconds) ||
+      decision.max_result_age_seconds <= 0
+    ) {
+      error("decision.max_result_age_seconds", "must be a positive number of seconds");
+    }
+  }
+  if (decision.guardrail_absolute_tolerance !== undefined) {
+    if (
+      !Number.isFinite(decision.guardrail_absolute_tolerance) ||
+      decision.guardrail_absolute_tolerance <= 0 ||
+      decision.guardrail_absolute_tolerance >= 1
+    ) {
+      error("decision.guardrail_absolute_tolerance", "must be a share between 0 and 1 (0.005 = half a point)");
+    }
+  }
+  if (decision.guardrail_relative_tolerance !== undefined) {
+    if (
+      !Number.isFinite(decision.guardrail_relative_tolerance) ||
+      decision.guardrail_relative_tolerance <= 0
+    ) {
+      error("decision.guardrail_relative_tolerance", "must be greater than 0 (0.1 = a 10% relative rise)");
+    }
+  }
+  if (decision.target_lift !== undefined) {
+    if (!Number.isFinite(decision.target_lift) || decision.target_lift <= 0) {
+      error("decision.target_lift", "must be a positive relative lift (0.1 = +10%)");
+    }
+  }
+
+  // --- code ------------------------------------------------------------
+  // Existence is checked in `scanCode`, which knows the repository root; here
+  // a path relative to the caller's cwd would be a false positive.
 
   return findings;
 }
@@ -223,16 +330,34 @@ function walk(dir: string, files: string[] = [], depth = 0): string[] {
 
 /**
  * Cross-check the protocol against the code that is supposed to emit it.
- * This is the check that turns "the experiment recorded nothing" into a
- * build-time error.
+ *
+ * This is a **static source check**, not proof of runtime behaviour: a string
+ * in a file is evidence that the identifier exists, not evidence that the code
+ * path runs. It catches the failure that matters — an event name that no file
+ * mentions at all — before traffic moves, which is earlier than any runtime
+ * check could.
+ *
+ * Comments are stripped first so that a commented-out call or a TODO does not
+ * pass the check.
  */
 export function scanCode(protocol: Protocol, root: string): Finding[] {
   const findings: Finding[] = [];
   const paths = protocol.code?.paths ?? [];
   if (paths.length === 0) return findings;
 
-  const files = paths
-    .map((p) => path.resolve(root, p))
+  const roots = paths.map((p) => path.resolve(root, p));
+  for (const [index, resolved] of roots.entries()) {
+    if (!existsSync(resolved)) {
+      findings.push({
+        level: "error",
+        where: `code.paths[${index}]`,
+        message: `${paths[index]} does not exist, so the scan proves nothing`,
+        hint: "point it at the directory that emits the events",
+      });
+    }
+  }
+
+  const files = roots
     .filter((p) => existsSync(p))
     .flatMap((p) => (statSync(p).isDirectory() ? walk(p) : [p]));
 
@@ -246,7 +371,7 @@ export function scanCode(protocol: Protocol, root: string): Finding[] {
     return findings;
   }
 
-  const haystack = files.map((f) => readFileSync(f, "utf8")).join("\n");
+  const haystack = files.map((f) => stripComments(readFileSync(f, "utf8"))).join("\n");
 
   for (const metric of metricsOf(protocol)) {
     if (!haystack.includes(metric.event)) {
@@ -278,4 +403,12 @@ export function scanCode(protocol: Protocol, root: string): Finding[] {
   }
 
   return findings;
+}
+
+/** Remove comments so a disabled call cannot satisfy a check. */
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1")
+    .replace(/^[ \t]*#[^\n]*/gm, "");
 }

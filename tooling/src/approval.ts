@@ -7,6 +7,8 @@ export type ApprovalOptions = {
   yes: boolean;
   /** Skip the prompt because stdin is not a terminal. */
   nonInteractive: boolean;
+  /** What the terminal asks. Defaults to "Apply these changes?". */
+  prompt?: string;
 };
 
 /**
@@ -32,7 +34,9 @@ export async function confirm(
 
   const rl = createInterface({ input: stdin, output: stdout });
   try {
-    const answer = await rl.question(`  ${ui.c.bold("Apply these changes?")} ${ui.c.dim("[y/N]")} `);
+    const answer = await rl.question(
+      `  ${ui.c.bold(options.prompt ?? "Apply these changes?")} ${ui.c.dim("[y/N]")} `,
+    );
     return /^y(es)?$/i.test(answer.trim());
   } finally {
     rl.close();

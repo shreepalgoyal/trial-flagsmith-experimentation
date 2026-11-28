@@ -80,6 +80,21 @@ export type ComputeOptions = {
   seed?: number;
 };
 
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** A well-formed arm needs a positive count and finite, non-negative sums. */
+function usable(arm: ArmStats): boolean {
+  return (
+    finite(arm.n) &&
+    finite(arm.sum) &&
+    finite(arm.sumSquares) &&
+    arm.n > 0 &&
+    arm.sum >= 0 &&
+    arm.sumSquares >= 0
+  );
+}
+
 /**
  * Estimate `treatment` against `control`.
  *
@@ -92,13 +107,20 @@ export function infer(
   treatment: ArmStats,
   options: ComputeOptions,
 ): Inference | null {
-  if (control.n <= 0 || treatment.n <= 0) return null;
-
-  const draws = options.draws ?? 20000;
-  const rng = mulberry32(options.seed ?? 12345);
+  // Untrusted input fails closed. A dashboard that renders "NaN%" is bad; one
+  // that recommends shipping because of it is worse.
+  if (!usable(control) || !usable(treatment)) return null;
 
   const controlRate = control.sum / control.n;
   const treatmentRate = treatment.sum / treatment.n;
+
+  // A relative lift off a zero baseline is undefined (infinity, not a number).
+  // Refuse rather than report 0% — the guardrail path compares absolute rates
+  // and does not need this function.
+  if (controlRate <= 0) return null;
+
+  const draws = options.draws ?? 20000;
+  const rng = mulberry32(options.seed ?? 12345);
 
   let wins = 0;
   const lifts: number[] = [];
@@ -134,15 +156,17 @@ export function infer(
     }
 
     if (t > c) wins++;
-    lifts.push(c === 0 ? 0 : (t - c) / c);
+    if (c > 0) lifts.push((t - c) / c);
   }
+
+  if (lifts.length === 0) return null;
 
   lifts.sort((a, b) => a - b);
   const at = (q: number) => lifts[Math.min(lifts.length - 1, Math.floor(q * lifts.length))];
 
   return {
     chanceToWin: wins / draws,
-    lift: controlRate === 0 ? 0 : (treatmentRate - controlRate) / controlRate,
+    lift: (treatmentRate - controlRate) / controlRate,
     interval: [at(0.025), at(0.975)],
     source: "local",
   };
@@ -177,4 +201,180 @@ export function detectableEffect(baseline: number, perArm: number): number {
     else low = mid;
   }
   return high;
+}
+
+/**
+ * Sample-ratio-mismatch test.
+ *
+ * A chi-square goodness-of-fit against the allocation the protocol declared.
+ * A low p-value means the arms did not receive the traffic they were meant to,
+ * which invalidates every downstream comparison no matter how good the lift
+ * looks.
+ *
+ * Flagsmith exposes `srm_p_value` in its results payload. It is `null` on the
+ * instance this repo seeds, so the same test is computed here from the
+ * exposure counts and labelled `local` — a displayed-but-unpopulated SRM field
+ * is exactly the silent failure this project exists to catch.
+ */
+export type Srm = {
+  pValue: number;
+  chiSquare: number;
+  degreesOfFreedom: number;
+  expected: Record<string, number>;
+  observed: Record<string, number>;
+};
+
+export type SrmCheck = {
+  srm: Srm | null;
+  /** Why the test could not run. Null when `srm` is present. */
+  problem: string | null;
+};
+
+/**
+ * Compare observed exposure counts against the protocol's declared allocation.
+ *
+ * `allocation` is the percentage each variant should receive; control gets the
+ * remainder. This is a chi-square goodness-of-fit test with `arms - 1` degrees
+ * of freedom, which is correct for the one-treatment shape Trial supports.
+ *
+ * The inputs are identity counts, not event counts: Flagsmith's exposure
+ * timeseries reports `new_identities` per bucket — the number of identities
+ * whose *first* exposure landed in that bucket — so summing buckets counts each
+ * randomized identity once. A repeated exposure from the same visitor cannot
+ * inflate the sample, which is the property that makes a ratio test meaningful.
+ *
+ * Everything that would silently produce a number from bad input returns a
+ * problem instead: a missing arm, an undeclared arm, negative or non-finite
+ * counts, or an expected count of zero.
+ */
+export function srmCheck(
+  observed: Record<string, number>,
+  allocation: Record<string, number>,
+): SrmCheck {
+  const arms = Object.keys(allocation);
+  if (arms.length < 2) {
+    return { srm: null, problem: `split test needs 2+ declared arms, found ${arms.length}` };
+  }
+
+  // An arm that received traffic but is not in the protocol means the live
+  // experiment is not the experiment the protocol describes. Excluding it would
+  // make the remaining arms look well balanced.
+  const undeclared = Object.keys(observed).filter((arm) => !(arm in allocation) && (observed[arm] ?? 0) > 0);
+  if (undeclared.length > 0) {
+    return {
+      srm: null,
+      problem: `traffic reached undeclared arm(s) ${undeclared.join(", ")} — the protocol does not describe this experiment`,
+    };
+  }
+
+  const counts: Record<string, number> = {};
+  for (const arm of arms) {
+    const value = observed[arm];
+    if (!finite(value)) {
+      return { srm: null, problem: `no exposure count for arm ${arm}` };
+    }
+    if (value < 0) {
+      return { srm: null, problem: `negative exposure count for arm ${arm}` };
+    }
+    counts[arm] = value;
+  }
+
+  const total = arms.reduce((sum, arm) => sum + counts[arm], 0);
+  if (total <= 0) {
+    return { srm: null, problem: "no exposures recorded yet" };
+  }
+
+  const declaredTotal = arms.reduce((sum, arm) => sum + (allocation[arm] ?? 0), 0);
+  if (!finite(declaredTotal) || declaredTotal <= 0) {
+    return { srm: null, problem: "the declared allocation does not sum to a positive number" };
+  }
+
+  let chiSquare = 0;
+  const expected: Record<string, number> = {};
+  for (const arm of arms) {
+    const share = allocation[arm] / declaredTotal;
+    const want = total * share;
+    if (!(want > 0)) {
+      return { srm: null, problem: `declared allocation gives arm ${arm} zero expected exposures` };
+    }
+    expected[arm] = want;
+    chiSquare += ((counts[arm] - want) ** 2) / want;
+  }
+
+  const df = arms.length - 1;
+  const pValue = gammaQ(df / 2, chiSquare / 2);
+  if (!finite(pValue)) {
+    return { srm: null, problem: "the split test produced a non-finite p-value" };
+  }
+
+  return {
+    srm: {
+      pValue: Math.min(1, Math.max(0, pValue)),
+      chiSquare,
+      degreesOfFreedom: df,
+      expected,
+      observed: counts,
+    },
+    problem: null,
+  };
+}
+
+/** Backwards-compatible form: the test result, or null when it cannot run. */
+export function srmTest(
+  observed: Record<string, number>,
+  allocation: Record<string, number>,
+): Srm | null {
+  return srmCheck(observed, allocation).srm;
+}
+
+/** Regularized upper incomplete gamma Q(a, x), Numerical Recipes 6.2. */
+function gammaQ(a: number, x: number): number {
+  if (x <= 0) return 1;
+  if (x < a + 1) {
+    // Series for P(a, x).
+    let sum = 1 / a;
+    let term = sum;
+    for (let n = 0; n < 500; n++) {
+      term *= x / (a + n + 1);
+      sum += term;
+      if (Math.abs(term) < Math.abs(sum) * 1e-14) break;
+    }
+    return 1 - sum * Math.exp(-x + a * Math.log(x) - logGamma(a));
+  }
+  // Continued fraction for Q(a, x).
+  const tiny = 1e-300;
+  let b = x + 1 - a;
+  let c = 1 / tiny;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i < 500; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < tiny) d = tiny;
+    c = b + an / c;
+    if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const delta = d * c;
+    h *= delta;
+    if (Math.abs(delta - 1) < 1e-14) break;
+  }
+  return h * Math.exp(-x + a * Math.log(x) - logGamma(a));
+}
+
+function logGamma(x: number): number {
+  // Lanczos, g = 7, n = 9.
+  const cof = [
+    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059, 12.507343278686905,
+    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+  ];
+  if (x < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+  }
+  const z = x - 1;
+  let acc = cof[0];
+  for (let i = 1; i < 9; i++) acc += cof[i] / (z + i);
+  const t = z + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(acc);
 }

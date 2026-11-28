@@ -4,6 +4,9 @@
 validate it against your source before any traffic moves, gate every change on a
 human, and refuse to ship a winner the data cannot support.
 
+**The point is the refusal.** An agent that knows when *not* to ship is worth
+more than one that always finds a reason to.
+
 *Toggle Wars · WeMakeDevs × Flagsmith, November 2026*
 
 ![The Flagsmith results page, with the winner banner](docs/screenshots/01-results-winner-banner.jpeg)
@@ -14,13 +17,21 @@ human, and refuse to ship a winner the data cannot support.
 | Control → variant | 4.36% → 5.23% checkout starts |
 | Lift | **+20.1%**, 95% credible interval **+6.5% … +33.7%** |
 | Chance to win | **99.8%** at decision time — the dashboard shows it as 99% |
-| Guardrail | clear — no rise in visitors abandoning the default |
+| Guardrail | clear — no rise large enough to detect (0.00% → 0.15%) |
 | Verdict | shipped; every identity now resolves `annual` |
 
 These are the numbers from the run in this repo. `make up` re-runs the same
 protocol with the same seeds and reaches the same conclusion; the last digits
 move a little between installs, because Flagsmith's bucket key includes
 identifiers that differ per environment.
+
+**The traffic is synthetic, and the repo says so.** 24,000 of those identities
+come from two deterministic runs (`sim42` 14,000 + `sim7` 10,000) that drive the
+real `@flagsmith/nodejs` SDK against this self-hosted instance with a declared
+**+18% ground-truth lift**; the 24,001st is one visit to the demo app by hand.
+The exposures, the events, the warehouse and the Bayesian engine are all real —
+only the visitors are generated. That is what makes the result checkable: the
+readout has to recover a known effect, and it does.
 
 The tool also refuses, live, when the evidence is not there. The same protocol
 run in a second environment with a guardrail regression stops at **97.5% chance
@@ -31,6 +42,7 @@ $ trial promote --check
   not promotable  pricing-billing-default
     · guardrail billing_switched_away rose 3.10% vs 0.00% on control
     win 97.5%  lift +31.2%
+    evidence running · as of 2026-11-28T19:49:34.617129Z
 $ echo $?
 1
 ```
@@ -42,7 +54,7 @@ that can say no is the point of the project.
 
 ```bash
 make up      # self-hosted Flagsmith + experiment + sample app, one command
-make test    # 32 unit tests, typecheck, instrumentation lint
+make test    # 91 unit tests, typecheck, instrumentation lint
 ```
 
 Trial wraps Flagsmith Experimentation with three things the dashboard does not
@@ -129,22 +141,43 @@ manage flag *state*. Trial manages an experiment's *statistical validity*: is
 this recording anything, is the split healthy, is the effect real, and may we
 ship it.
 
+### Why not just ask an agent to create the experiment?
+
+Because an agent that can create an experiment can create a *broken* one, and it
+will sound equally confident either way. Trial makes the protocol an artefact
+the agent cannot quietly reinterpret:
+
+- it is validated against your source before anything is created
+- it is hashed, so it cannot change while the experiment is running
+- the decision is computed from the warehouse, not asserted in prose
+- the writes are gated, and the refusal is written down with its reason
+
+The agent's job is to operate the tool. It is not asked to be trusted for the
+statistics.
+
 ### What it looks like
 
 ```
 $ trial readout
   trial · readout  pricing-billing-default  ◼ completed
-  enrolled  24,001   control 12,001   annual_first 12,000
+  ────────────────────────────
+  as of 2026-11-27T13:00:06.335849Z · 31.2h old
 
-  role   metric                 control  variant    lift       95% CI     win
-  ─────  ─────────────────────  ───────  ───────  ──────  ───────────  ──────
-  goal   checkout_started         4.36%    5.23%  +20.1%  6.5 … 33.7%   99.8%
-  guard  billing_switched_away    0.00%    0.15%       —            —   clear
+  enrolled  24,001  control 12,001  annual_first 12,000
+
+  role   metric                 control  variant    lift       95% CI    win
+  ─────  ─────────────────────  ───────  ───────  ──────  ───────────  ─────
+  goal   checkout_started         4.36%    5.23%  +20.1%  6.5 … 33.7%  99.8%
+  guard  billing_switched_away    0.00%    0.15%       —            —  clear
+
+  secondary  revenue 18,864 → 265,536
+  SRM p=0.995 — split looks healthy · computed from exposure counts
 
   ╭───────────────────────────────────────╮
   │ recommendation ───────────────────── │
   │ SHIP  annual_first beats control      │
-  │ chance to win 99.8% · lift +20.1%     │
+  │ chance to win 99.8%  ·  lift +20.1%   │
+  │ 95% CI 6.5% … 33.7%                   │
   ╰───────────────────────────────────────╯
 ```
 
@@ -153,13 +186,15 @@ $ trial promote --check
   not promotable  pricing-billing-default
     · guardrail billing_switched_away rose 3.10% vs 0.00% on control
     win 97.5%  lift +31.2%
+    evidence running · as of 2026-11-28T19:49:34.617129Z
 $ echo $?
 1
 ```
 
 Note the second one: **99% chance to win, and it still refuses.** The guardrail
 moved, so the gate stays shut. That is the whole argument for the project in
-one output.
+one output. This exact command sends GET requests only — it is the same code
+path a CI pipeline uses.
 
 ---
 
@@ -189,7 +224,7 @@ Then:
 ```bash
 make demo        # the pricing page on http://localhost:5173
 make readout     # current results with lift, credible interval and win chance
-make test        # 32 unit tests over validation, inference and the gate
+make test        # 91 unit tests over validation, inference, the gate and every partial failure of the write path
 ```
 
 | | |
@@ -197,6 +232,12 @@ make test        # 32 unit tests over validation, inference and the gate
 | Dashboard | http://localhost:8000 |
 | Login | `admin@example.com` / `TrialDevPassword123!` |
 | Demo app | http://localhost:5173/?debug=1 |
+
+Those credentials are created by `scripts/bootstrap.ts` inside your local
+Docker volume, for this self-hosted instance only. They are not a real account
+and are never used anywhere else — override them with
+`TRIAL_ADMIN_EMAIL` / `TRIAL_ADMIN_PASSWORD` if you prefer, and never reuse the
+defaults outside `localhost`.
 
 ---
 
@@ -242,8 +283,10 @@ what a flags platform is for.
 
 ### Result
 
-24,001 identities, split 12,001 / 12,000 — a 50.0 / 50.0 split, which the SRM
-check confirms.
+24,001 identities, split 12,001 / 12,000 — 50.0 / 50.0. Flagsmith's results
+payload returns `srm_p_value: null` on this instance, so Trial computes the
+chi-square test from the exposure counts itself and labels it as local:
+**p = 0.99**, the split behaved.
 
 | | |
 | - | - |
@@ -259,6 +302,18 @@ The declared ground truth was +18%, and the readout recovered +20.1% — the
 estimate lands inside its own credible interval, which is the check that the
 pipeline from SDK to warehouse to Bayes is intact. Flagsmith's own dashboard
 agreed independently: *"99% Winner Probability Confirmed."*
+
+### What this result does and does not establish
+
+The gate decided that annual-first beats monthly: a 99.8% chance of a positive
+effect, with a credible interval (+6.5% … +33.7%) that excludes zero.
+
+The hypothesis file also names a business target of **at least 10% relative
+lift**. The point estimate (+20.1%) clears that target; the lower bound of the
+interval does not. So this experiment establishes *better than monthly*, not
+*at least 10% better*. Trial reports the interval rather than collapsing it into
+a single win probability, and the target is kept separate from the statistical
+gate instead of being quietly equated with it.
 
 An earlier run of the same protocol was **not** conclusive at 90.2%, below the
 95% gate, and the tool refused three times before the extra traffic landed. The
@@ -343,6 +398,61 @@ protocol, in an environment where the guardrail moved.
 The gate is deliberately not configurable at the command line. It lives in the
 protocol file, so lowering it is a reviewed change to a versioned artefact
 rather than a flag an agent can add when it is in a hurry.
+
+### Who approves, and how the record is made
+
+The hash the gate compares against is written by exactly two commands:
+
+| Command | Writes the record when | Never |
+| - | - | - |
+| `trial apply` | the operator confirms the printed plan (`y`, or `--yes` on purpose), and the instance was actually changed | — |
+| `trial approve` | the live instance already matches the file and the operator confirms | touches the instance; approves a changed file while an experiment is enrolled or already concluded |
+
+`trial apply` will **not** re-approve as a side effect. If the file changed but
+the live resources already match it — a lowered threshold, a removed guardrail,
+an edited hypothesis, none of which show up in a resource diff — `apply`
+refuses and points at `trial approve`, which prompts and writes an audit entry.
+That is the one deliberate path from "edited" to "approved".
+
+The record is not a signature:
+
+```json
+{
+  "protocol": "24adddb80c4c…",
+  "name": "pricing-billing-default",
+  "environment": "QoSMGXChKA82BSFzF5oZyr",
+  "environmentLabel": "Production",
+  "experimentId": 1,
+  "featureId": 2,
+  "approvedAt": "2026-11-28T20:36:53.893Z",
+  "approvedBy": "shreepalgoyal",
+  "approvedVia": "trial approve --yes"
+}
+```
+
+`approvedBy` is self-reported by the machine that ran the command, and anyone
+who can edit the YAML can edit this file too. Its force comes from being
+**committed in the same commit as the protocol change**: the hash in the diff
+and the file in the diff are the review. That is the same trust model as a
+lockfile, and it is worth being blunt about the limit — a reviewer who approves
+a diff without reading it has approved whatever it contains.
+
+And it is not a single threshold. It refuses when any one of these is missing
+or wrong:
+
+| Check | Refuses when |
+| - | - |
+| effect | chance to win is below `min_chance_to_win`, or the interval points at the variant being worse |
+| sample | either arm is under `min_exposures_per_arm` |
+| split | there is no SRM test, or p is below `srm_p_value_threshold` |
+| freshness | there is no valid timestamp, or results are older than `max_result_age_seconds` while the experiment is open |
+| guardrails | a declared guardrail has no results, an empty arm, too few exposures, or regressed past both tolerances |
+| shape | there is more than one treatment arm, so the comparison would be ambiguous |
+| approval | the protocol file changed after it was approved, or has no approval record. The SHA-256 lives in `experiments/approvals/` — a committed record, not local state — so a cloned repo cannot silently evaluate a modified protocol. `apply` refuses to re-approve a changed file as a side effect |
+
+Missing evidence is a refusal, not a pass. After a human approves, the gate
+re-reads and re-decides before the first write, so a long pause at the prompt
+cannot ship evidence that expired while it was being read.
 
 **Every decision is logged** to `audit.jsonl`:
 
@@ -430,21 +540,39 @@ skills/flagsmith-experiment-lifecycle/
 ```
 
 It wraps the official `flagsmith` CLI rather than reimplementing CRUD. Reads are
-always trimmed, and the saving is measured rather than estimated:
+always trimmed, and the saving comes from real command output rather than a
+made-up example:
 
 | | full | trimmed | saved |
 | - | - | - | - |
 | `flag list` (10 flags) | 780 tok | 168 tok | **78%** |
 | `flag get` (one flag) | 100 tok | 14 tok | **86%** |
-| **whole inspection run** | **3,282 tok** | **284 tok** | **91%** |
+| **whole inspection run** | **3,282 tok** | **332 tok** | **90%** |
 
-The last row is the number that matters: inspecting a live experiment — flag
-inventory, results, and protocol-vs-live drift — costs an agent **284 tokens**
-through the skill instead of **3,282** through full API dumps.
+The method is deliberately crude and stated: both sides are the byte length of
+the actual responses divided by four, so they are token *estimates* from real
+payloads, not a tokenizer count. The comparison is still fair because both
+numbers use the same rule.
 
-The whole picture for an agent: `SKILL.md` is ~2,160 tokens to load once, then
-an audit costs ~284 more. The reference files stay on disk until a step needs
-them, which is what progressive disclosure buys.
+Two numbers, because one number would be dishonest:
+
+| Run | Cost | Against raw API dumps |
+| - | - | - |
+| **warm** — skill already loaded | 332 tok | **90% less** than 3,282 |
+| **cold** — first run, including loading `SKILL.md` (3,041 tok) | 3,373 tok | **3% more** than 3,282 |
+
+The 90% is the repeat cost, and the one that compounds across an agent session.
+
+The cold figure is the honest one, and it is a loss: `SKILL.md` is 3,041
+tokens, so a single cold inspection costs slightly **more** than reading the
+untrimmed dumps. That is a deliberate trade. The safety rules — the eight
+refusal reasons, the approval record, the partial-failure behaviour — have to be
+loaded *before* the agent acts, or they do not prevent anything. Putting them in
+a reference file would make the cold number look better and the agent less safe.
+The warm number is what compounds; the cold number is the insurance premium.
+
+Reference files stay on disk until a step needs them, which is what progressive
+disclosure buys; the workflow and the rules do not.
 
 ```bash
 python3 skills/flagsmith-experiment-lifecycle/scripts/token_log.py workflow
@@ -491,7 +619,7 @@ Judges score against these bullets, so here is each one answered.
 | - | - |
 | Self-hosted Flagsmith | `docker-compose.yml`: `EXPERIMENTATION_ENABLED`, `USE_POSTGRES_FOR_ANALYTICS`, `WAREHOUSE_CREDENTIALS_SECRET` |
 | Integrations and plugins | `action.yml` — a composite GitHub Action that lints protocols on a PR and gates a release on the decision (`docs/ci.md`) |
-| Developer tools | `trial` CLI, 32 tests, `make verify`, `lint_setup.py`, a zero-dependency YAML reader |
+| Developer tools | `trial` CLI, 91 tests, `make verify`, `lint_setup.py` |
 | Easy for others to reuse | `make up` is one command and idempotent; `docs/adapting.md` is five steps; `make verify` prints the fix for whatever is wrong |
 
 **Track 04 · Flagsmith Agent Skills**
@@ -499,7 +627,7 @@ Judges score against these bullets, so here is each one answered.
 | Bullet | Where |
 | - | - |
 | Completes the whole job | `skills/flagsmith-experiment-lifecycle/` — audit or run, from hypothesis to shipped winner |
-| Token efficiency | **91% less** than raw API dumps (3,282 → 284), measured by `scripts/token_log.py workflow` |
+| Token efficiency | **90% less** warm (3,282 → 332), measured by `scripts/token_log.py workflow`; the cold run is 3% *worse* than the dumps because `SKILL.md` loads in full |
 | Creative use of the CLI | `--jq` trimming, `api /api/v1/…`, `eval --test` for pipeline gating, `config --json`, `flag update`, `feature create` |
 | Safety around production changes | A stated autonomy split, a refusal contract that forbids retrying with a lower bar, per-environment locks, and an exit-code table |
 
@@ -507,11 +635,15 @@ Judges score against these bullets, so here is each one answered.
 experiment's rollout segment) · Remote config (`pricing_hero`) · Flagsmith CLI ·
 Flagsmith API · Self-hosted Flagsmith.
 
-> One note on the guardrail: its control arm recorded no switch-aways in this
-> traffic, so a relative comparison against zero would be meaningless. The tool
-> therefore requires both a proportional *and* a half-point absolute rise before
-> calling a guardrail regressed — which is why 0.15% against 0.00% reads as
-> clear rather than as a 100% increase.
+> **On the guardrail.** Its control arm recorded no switch-aways in this
+> traffic, so a relative comparison against zero would be meaningless. Trial
+> requires both a relative rise (10%) and an absolute one (half a percentage
+> point) before it calls a guardrail regressed. Those tolerances default to
+> those values, are documented in the protocol schema, and can be overridden
+> under `decision:`; the comparison itself has no other magic numbers.
+> 0.15% against 0.00% therefore reads as clear — and that verdict means "no
+> regression large enough to detect in this sample", not "no harm". With zero
+> events on control, the data cannot rule out a small real difference.
 
 ---
 
@@ -520,18 +652,28 @@ Flagsmith API · Self-hosted Flagsmith.
 ```
 experiments/
   pricing-billing-default.yaml     the experiment, as a reviewed file
+  approvals/                       committed SHA-256 of each approved protocol
 bin/trial                          runs the CLI from a checkout
 tooling/src/
   cli.ts                           plan · apply · enroll · simulate · readout · promote
   protocol.ts                      parsing, validation, code scan
   engine.ts                        diff and apply against the live environment
   readout.ts                       results, decision gate, SRM check
-  stats.ts                         Beta-Binomial inference, sample-size planning
+  stats.ts                         Beta-Binomial inference, chi-square SRM, sample size
   audit.ts                         append-only decision trail
-  approval.ts                      the gate between a plan and a write
+  approval.ts                      the interactive yes/no gate, used by every write
   simulate.ts                      synthetic traffic through the real SDK
 tooling/test/
-  lifecycle.test.ts                32 tests over the logic that decides what ships
+  lifecycle.test.ts                65 tests over the logic that decides what ships
+  check-readonly.test.ts           7 tests: the gate sends no writes, and a fresh
+                                   checkout is verified against the committed approval
+  promote-recovery.test.ts        16 tests: every partial failure of promote/rollback,
+                                   that a retry converges, that apply will not re-approve
+                                   a changed file, that an unattended `approve` refuses
+                                   without `--yes`, and that an approved one writes no
+                                   instance changes — including after it has concluded
+  lint-detector.test.ts            3 tests: the instrumentation lint still detects
+                                   what it claims to, after narrowing its scope
 scripts/
   bootstrap.ts                     idempotent instance setup
   verify.ts                        end-to-end proof
@@ -554,7 +696,8 @@ skills/                            the Agent Skills package
 | Command | Does |
 | - | - |
 | `trial plan` | validate, scan code, diff against live (`--json` for CI) |
-| `trial apply` | create flag, variants, metrics, experiment |
+| `trial apply` | create flag, variants, metrics, experiment, and record the approval |
+| `trial approve` | record an already-matching file as approved; prompts, writes no resources |
 | `trial enroll` | start traffic, lock the flag |
 | `trial simulate` | synthetic or live traffic |
 | `trial readout` | lift, credible interval, win probability, decision |

@@ -146,6 +146,15 @@ ran":
 `experiments/`, and additionally diffs each against the live environment. Use a
 file when you want one experiment checked; use no argument before `apply`.
 
+The code scan is a **static source check**, not proof of runtime behaviour: it
+proves the identifiers exist and are not commented out. It cannot prove the call
+runs, or runs after the identity is set. A clean scan closes the silent-failure
+door; it does not prove the experiment records.
+
+The diff is not advisory — anything reported as `update` is something `apply`
+will change, and `apply` refuses to delete a live variant the protocol does not
+declare. See `references/protocol-schema.md`.
+
 ### 3. Create it (approval gate)
 
 ```bash
@@ -183,6 +192,46 @@ and the chance to win. The engine allows **one refresh every five minutes**;
 `readout` reports the cached `as of` time and the seconds remaining rather than
 failing.
 
+It also runs the **sample-ratio-mismatch** test. Flagsmith's payload can return
+`srm_p_value: null`; Trial then computes the chi-square test and labels it
+`computed from exposure counts`. A null p-value, or one below
+`decision.srm_p_value_threshold` (default 0.001), blocks promotion.
+
+It counts randomized identities, not events, and uses the declared allocation.
+Missing evidence, undeclared traffic, and a mismatch between the exposure count
+and the goal metric's `n` all make it refuse rather than guess.
+
+### Protocol immutability
+
+`apply` writes a SHA-256 of the protocol to **two** places, and they do different
+jobs:
+
+- `experiments/.locks/<name>.<env-key>.json` — local state, gitignored. Caches
+  the experiment id, feature id and status for this machine.
+- `experiments/approvals/<name>.<env-key>.json` — **committed**. This is the
+  record a fresh checkout checks the YAML against.
+
+Two commands write the committed record, and no others: `apply`, after the
+operator confirms the plan it prints, and `approve`, whose only job is to record
+a decision when the instance already matches the file. `approve` prompts and
+writes to `audit.jsonl`; treat it as a human gate, never as a way to clear a
+refusal.
+
+`apply` refuses to refresh a changed record as a side effect. A lowered
+threshold, a removed guardrail or an edited hypothesis changes no live resource,
+so the diff is empty — auto-refreshing there would approve the change with
+nobody looking. If `apply` says the instance already matches but the file is not
+approved, run `trial approve` and let the operator decide.
+
+Every later command compares the file on disk with that hash and refuses on a
+mismatch (`changed since it was approved (24adddb80c4c → 91ff2e10a3b7)`).
+
+A checkout with **no** record is also a refusal, not a pass. `.locks/` never
+travels, so a check that skips when the lock is missing protects only the
+machine that ran `apply`. Commit `experiments/approvals/` with the protocol. The
+record is not a signature: `approvedBy` is self-reported, so its force is that it
+lands in the same commit as the protocol change.
+
 ### 6. Ship or hold
 
 ```bash
@@ -191,21 +240,36 @@ trial rollback --yes      # restore control to 100%
 ```
 
 In CI or any unattended context, use the read-only gate instead. It writes
-nothing, prompts for nothing, and communicates through the exit code:
+nothing, prompts for nothing, sends no refresh request, and communicates through
+the exit code:
 
 ```bash
 trial promote --check --json    # exit 0 promotable, 1 not
 ```
 
-The gate refuses promotion when the chance to win is under 95%, the interval
-says the variant is worse, either arm is under the minimum exposure count, or a
-guardrail moved the wrong way. When it refuses, report the reasons verbatim and
-leave the experiment running.
+The gate has eight independent refusal reasons — effect, interval, sample,
+split, freshness, guardrails, shape and approval. All eight are listed in
+`references/safety.md`; missing evidence is a refusal, not a pass.
+
+When it refuses, report the reasons verbatim and leave the experiment running.
+Never "fix" a refusal by editing the protocol, lowering a threshold, or
+re-running until the numbers look better. If the reason is staleness while the
+experiment is open, run `trial readout` to recompute, wait out the five-minute
+rate limit, then check again.
 
 `trial rollback` closes a running experiment with a control decision before
 restoring the flag. Editing the flag alone does not work: a live experiment
 overrides the feature's base value, so the treatment stays live while the tool
-reports success.
+reports success. If closing the experiment fails, rollback stops and says so —
+it does not continue and claim success.
+
+### Partial failures converge; they are not re-run from scratch
+
+Promotion is two writes — close the experiment, then set the flag's base value —
+so either one can land alone. Both commands are **safe to repeat** and report
+the state they found: `shipped`, `already shipped`, `resuming`, or an error
+naming the half that is done. Every write is followed by a read-back; a 200 is
+not evidence. The full state table is in `references/safety.md`.
 
 ## Reporting back
 

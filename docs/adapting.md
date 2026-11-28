@@ -97,11 +97,23 @@ In CI, replace the last two with a gate that cannot write:
 trial promote --check     # exit 0 when promotable, 1 when not
 ```
 
+If you edit the protocol after it was approved but the live resources already
+match the new file — a changed threshold, say — `trial apply` will refuse to
+re-approve it silently. Use the explicit path:
+
+```bash
+trial approve         # prompts, writes no resources, logs to audit.jsonl
+```
+
 ## What you keep
 
 - `experiments/*.yaml` — the record of what was tested and why
-- `audit.jsonl` — who approved what, with reasons
-- `.locks/*.json` — the link between a protocol and the live flag/experiment
+- `experiments/approvals/` — the committed record of what was approved, and the
+  hash a fresh checkout is checked against. **Commit this with the protocol.**
+- `audit.jsonl` — who approved what, with reasons (local, gitignored)
+- `experiments/.locks/*.json` — local state linking a protocol to the live
+  flag and experiment (gitignored; it does not travel, which is why the
+  approval record exists)
 
 Deleting a lock file starts a fresh experiment from the same protocol.
 

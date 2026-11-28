@@ -91,8 +91,76 @@ decision:
   min_chance_to_win: 0.95
   min_exposures_per_arm: 1000
   require_guardrails_clear: true
+  srm_p_value_threshold: 0.001      # a skewed split blocks promotion
+  max_result_age_seconds: 86400     # while the experiment is still open
+  guardrail_absolute_tolerance: 0.005
+  guardrail_relative_tolerance: 0.1
 ```
 
 Changing the bar is a reviewed commit, not an environment variable someone
 edits to get a green build. That is the whole point: an experiment that cannot
 be talked into passing.
+
+## Why `check` is genuinely read-only
+
+`trial promote --check` sends **GET requests only**. It does not ask the engine
+to recompute (that is a POST), does not prompt, does not write a lock file, and
+does not append to `audit.jsonl`. `tooling/test/check-readonly.test.ts` runs the
+real CLI against a fake API and fails if a single non-GET request is seen.
+
+The cost of that guarantee is freshness: the verdict is computed from the last
+result the engine produced. The JSON includes `asOf` and `staleSeconds`, and the
+gate refuses when the result is older than `max_result_age_seconds` while the
+experiment is still open. If you need fresh numbers in a pipeline, run
+`trial readout` as a separate, explicit step — not inside the gate.
+
+## Why a clean checkout can still verify the protocol
+
+`experiments/.locks/` is local state: it caches the live experiment id and
+status for one machine, and it is gitignored. A hash check against a missing
+lock would protect only the person who ran `apply` — everyone else, including
+CI, would evaluate a modified YAML with no check at all.
+
+So the hash the gate trusts is written to **`experiments/approvals/`** and is
+meant to be committed alongside the protocol, in the same pull request:
+
+```json
+{
+  "protocol": "24adddb80c4c52f3dfbb0de029b263692337b0c36a610887bf0b719dcf9e06b4",
+  "name": "pricing-billing-default",
+  "environment": "QoSMGXChKA82BSFzF5oZyr",
+  "environmentLabel": "Production",
+  "experimentId": 1,
+  "featureId": 2,
+  "approvedAt": "2026-11-28T20:36:53.893Z",
+  "approvedBy": "shreepalgoyal",
+  "approvedVia": "trial approve --yes"
+}
+```
+
+It is written by two commands and no others: `trial apply` (when it actually
+changes the instance, after the operator confirms the printed plan) and
+`trial approve` (when the instance already matches the file, after a prompt).
+`apply` refuses to refresh a changed record as a side effect, because a lowered
+threshold produces no resource diff and would otherwise be approved invisibly.
+
+`approvedBy` is self-reported and the file is editable, so it is not a
+signature. The record's force comes from landing in the same commit as the
+protocol change — review the pair.
+
+That gives four outcomes, all of them deliberate:
+
+| Checkout state | Result |
+| - | - |
+| approval matches the YAML | gate runs |
+| approval present, YAML edited | `changed since it was approved`, exit 1 |
+| no approval at all | `has no approval record`, exit 1 |
+| approval present but not valid JSON | treated as no approval, exit 1 |
+
+`tooling/test/check-readonly.test.ts` covers all four by deleting, corrupting
+and rewriting the record. The tests fail if the record ever becomes optional.
+
+There is no second database, no remote metadata, and no migration: git is the
+trust root, exactly as it is for a lockfile. The trade-off is explicit — a
+person who approves an experiment locally *and does not commit the record* has
+no durable approval, and the gate says so rather than guessing.
