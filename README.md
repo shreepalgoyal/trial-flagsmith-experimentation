@@ -8,7 +8,7 @@ support.
 **The point is the refusal.** An agent that knows when *not* to ship is worth
 more than one that always finds a reason to.
 
-*Toggle Wars · WeMakeDevs × Flagsmith, November 2026* · **[Watch the 3-minute demo](PASTE_VIDEO_LINK)**
+*Toggle Wars · WeMakeDevs × Flagsmith, November 2026* · **[Watch the 3-minute demo](https://www.youtube.com/watch?v=m2Q8XyiY3n0)**
 
 Two verdicts, one command, the same protocol file:
 

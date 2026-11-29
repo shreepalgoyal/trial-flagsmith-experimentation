@@ -1,0 +1,202 @@
+{
+  "fps": 30,
+  "lines": [
+    {
+      "id": "l0",
+      "seg": "open",
+      "file": "vo/l0.mp3",
+      "start": 0.0,
+      "dur": 4.2
+    },
+    {
+      "id": "l1",
+      "seg": "open",
+      "file": "vo/l1.mp3",
+      "start": 4.54,
+      "dur": 8.112
+    },
+    {
+      "id": "l2",
+      "seg": "dev",
+      "file": "vo/l2.mp3",
+      "start": 13.342,
+      "dur": 9.168
+    },
+    {
+      "id": "l3",
+      "seg": "weaken",
+      "file": "vo/l3.mp3",
+      "start": 23.2,
+      "dur": 9.36
+    },
+    {
+      "id": "l4",
+      "seg": "approve",
+      "file": "vo/l4.mp3",
+      "start": 33.25,
+      "dur": 10.416
+    },
+    {
+      "id": "l5",
+      "seg": "check",
+      "file": "vo/l5.mp3",
+      "start": 44.356,
+      "dur": 5.304
+    },
+    {
+      "id": "l6",
+      "seg": "fixtures",
+      "file": "vo/l6.mp3",
+      "start": 50.35,
+      "dur": 15.144
+    },
+    {
+      "id": "l7",
+      "seg": "yaml",
+      "file": "vo/l7.mp3",
+      "start": 66.184,
+      "dur": 14.808
+    },
+    {
+      "id": "l8",
+      "seg": "app",
+      "file": "vo/l8.mp3",
+      "start": 81.682,
+      "dur": 12.432
+    },
+    {
+      "id": "l9",
+      "seg": "app",
+      "file": "vo/l9.mp3",
+      "start": 94.454,
+      "dur": 3.696
+    },
+    {
+      "id": "l10",
+      "seg": "readout",
+      "file": "vo/l10.mp3",
+      "start": 98.84,
+      "dur": 23.904
+    },
+    {
+      "id": "l11",
+      "seg": "refusals",
+      "file": "vo/l11.mp3",
+      "start": 123.434,
+      "dur": 9.0
+    },
+    {
+      "id": "l12",
+      "seg": "flagsmith",
+      "file": "vo/l12.mp3",
+      "start": 133.124,
+      "dur": 11.208
+    },
+    {
+      "id": "l13",
+      "seg": "verify",
+      "file": "vo/l13.mp3",
+      "start": 145.022,
+      "dur": 3.648
+    },
+    {
+      "id": "l13b",
+      "seg": "skill",
+      "file": "vo/l13b.mp3",
+      "start": 149.36,
+      "dur": 7.56
+    },
+    {
+      "id": "l14",
+      "seg": "token",
+      "file": "vo/l14.mp3",
+      "start": 157.61,
+      "dur": 5.28
+    },
+    {
+      "id": "l15",
+      "seg": "close",
+      "file": "vo/l15.mp3",
+      "start": 163.58,
+      "dur": 7.872
+    }
+  ],
+  "segments": [
+    {
+      "id": "open",
+      "start": 0.0,
+      "end": 12.652000000000001
+    },
+    {
+      "id": "dev",
+      "start": 13.342,
+      "end": 22.509999999999998
+    },
+    {
+      "id": "weaken",
+      "start": 23.2,
+      "end": 32.56
+    },
+    {
+      "id": "approve",
+      "start": 33.25,
+      "end": 43.666
+    },
+    {
+      "id": "check",
+      "start": 44.356,
+      "end": 49.660000000000004
+    },
+    {
+      "id": "fixtures",
+      "start": 50.35,
+      "end": 65.494
+    },
+    {
+      "id": "yaml",
+      "start": 66.184,
+      "end": 80.99199999999999
+    },
+    {
+      "id": "app",
+      "start": 81.682,
+      "end": 98.14999999999999
+    },
+    {
+      "id": "readout",
+      "start": 98.84,
+      "end": 122.744
+    },
+    {
+      "id": "refusals",
+      "start": 123.434,
+      "end": 132.434
+    },
+    {
+      "id": "flagsmith",
+      "start": 133.124,
+      "end": 144.332
+    },
+    {
+      "id": "verify",
+      "start": 145.022,
+      "end": 148.67
+    },
+    {
+      "id": "skill",
+      "start": 149.36,
+      "end": 156.92000000000002
+    },
+    {
+      "id": "token",
+      "start": 157.61,
+      "end": 162.89000000000001
+    },
+    {
+      "id": "close",
+      "start": 163.58,
+      "end": 171.452
+    }
+  ],
+  "total": 171.452
+}

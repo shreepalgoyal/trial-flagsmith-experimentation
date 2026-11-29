@@ -1,0 +1,94 @@
+{
+  "voice": "en-US-AndrewMultilingualNeural",
+  "rate": "+4%",
+  "pitch": "-2Hz",
+  "gap": 0.34,
+  "segmentGap": 0.35,
+  "lines": [
+    {
+      "id": "l0",
+      "seg": "open",
+      "text": "Meet Trial: an experiment safety tool for Flagsmith."
+    },
+    {
+      "id": "l1",
+      "seg": "open",
+      "text": "I planted a known eighteen percent lift in synthetic traffic and drove it through the real pipeline. Trial recovered twenty point one."
+    },
+    {
+      "id": "l2",
+      "seg": "dev",
+      "text": "This is it refusing to ship. A guardrail moved, so it exits one, even though ninety seven point five percent clears the threshold."
+    },
+    {
+      "id": "l3",
+      "seg": "weaken",
+      "text": "It will not accept a weaker protocol either. The file is valid, but it changed after approval, and a weaker file is a new experiment, not a new approval."
+    },
+    {
+      "id": "l4",
+      "seg": "approve",
+      "text": "The unchanged file is the one a human can approve. That writes one file in this repo and nothing in Flagsmith, and it only has force once it is committed."
+    },
+    {
+      "id": "l5",
+      "seg": "check",
+      "text": "Now the check passes. Still read only. This is permission, not a deployment."
+    },
+    {
+      "id": "l6",
+      "seg": "fixtures",
+      "text": "Flagsmith documents five ways an experiment records nothing. No error, no alert. You find out days later, with the traffic already spent. I wrote a fixture for each, and Trial catches all five before any traffic moves."
+    },
+    {
+      "id": "l7",
+      "seg": "yaml",
+      "text": "Trial is an experiment as a file. The hypothesis, the flag and its keyed variants, the goal metric, a guardrail, the win condition. Everything else derives from it, and it gets reviewed in a pull request like any other change."
+    },
+    {
+      "id": "l8",
+      "seg": "app",
+      "text": "This is the app under test. A multivariate flag decides which billing period each visitor sees first. Bucketing is deterministic on the visitor id, so the page never flips between visits."
+    },
+    {
+      "id": "l9",
+      "seg": "app",
+      "text": "And that click is the conversion the experiment counts."
+    },
+    {
+      "id": "l10",
+      "seg": "readout",
+      "text": "Twenty four thousand and one identities, split almost exactly fifty fifty. They are synthetic: generated at a declared eighteen percent lift, and driven through the real SDK. Recovered, four point three six to five point two three percent. The planted eighteen sits inside the interval. Ninety nine point eight percent, guardrail clear, split healthy."
+    },
+    {
+      "id": "l11",
+      "seg": "refusals",
+      "text": "It has not always been this clear. Earlier, at ninety point two percent, the gate refused three times. It does not move to make a demo work."
+    },
+    {
+      "id": "l12",
+      "seg": "flagsmith",
+      "text": "Flagsmith's own engine agrees. Over ninety nine percent, already rolled out to everyone. Self hosted, experimentation on, warehouse on its own database."
+    },
+    {
+      "id": "l13",
+      "seg": "verify",
+      "text": "Six checks that prove the stack can actually run an experiment."
+    },
+    {
+      "id": "l13b",
+      "seg": "skill",
+      "text": "The same lifecycle ships as an agent skill. Audit reads. Run writes, and every write waits for a human."
+    },
+    {
+      "id": "l14",
+      "seg": "token",
+      "text": "And it reads ninety percent fewer tokens than the raw API dumps it replaces."
+    },
+    {
+      "id": "l15",
+      "seg": "close",
+      "text": "Trial. Experiments as files, a gate on every write, and a refusal when the data does not support the claim."
+    }
+  ]
+}
