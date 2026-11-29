@@ -646,9 +646,8 @@ approval boundary without writing anything. The **run path** (`apply`,
 the demo; it has not been driven end to end by an agent in a recorded session.
 The distinction is the same one the tool itself enforces: an audit is not a run.
 
-**Flagsmith surfaces used:** Feature flags · Experimentation · Segments (the
-experiment's rollout segment) · Remote config (`pricing_hero`) · Flagsmith CLI ·
-Flagsmith API · Self-hosted Flagsmith.
+**Flagsmith surfaces used:** Feature flags · Experimentation · Remote config
+(`pricing_hero`) · Flagsmith CLI · Flagsmith API · Self-hosted Flagsmith.
 
 > **On the guardrail.** Its control arm recorded no switch-aways in this
 > traffic, so a relative comparison against zero would be meaningless. Trial
